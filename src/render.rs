@@ -6,6 +6,8 @@
 //! mini-bar column, and a reverse-chronological recent feed with status glyphs
 //! and signed deltas. Section rules separate the blocks.
 
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
 use crate::aggregate::{DayRow, GroupRow, RecentRow, Report};
 use crate::style::{bold, dim, paint, pct_color, Color, ColorMode, Palette};
 
@@ -177,12 +179,12 @@ fn render_by_group(out: &mut String, title: &str, rows: &[GroupRow], mode: Color
         .fold(0.0_f64, f64::max)
         .max(f64::EPSILON);
     for (i, row) in rows.iter().enumerate() {
-        let label = truncate(&row.label, 22);
+        let label = fit(&row.label, 22);
         let pct = format!("{:>5.1}%", row.pct);
         let pct = paint(mode, pct_color(row.pct), &pct);
         let impact = bar(row.credits / max, BAR_WIDTH, Palette::BLUE, mode);
         let line = format!(
-            "  {:>2}. {:<22} {:>7} {} {}",
+            "  {:>2}. {} {:>7} {} {}",
             i + 1,
             label,
             fmt_credits(row.credits),
@@ -234,7 +236,7 @@ fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
             crate::normalized::Status::Error => Palette::RED,
         };
         let glyph = paint(mode, glyph_color, &row.status.glyph().to_string());
-        let title = truncate(&row.title, 38);
+        let title = fit(&row.title, 38);
         let credits = format!("{:>7}", fmt_credits(row.credits));
 
         let delta = match row.delta_pct {
@@ -251,7 +253,7 @@ fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
         };
 
         let line = format!(
-            "  {:>2}. {} {:<38} {} {:>6}",
+            "  {:>2}. {} {} {} {:>6}",
             i + 1,
             glyph,
             title,
@@ -264,13 +266,50 @@ fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
     rule(out, mode);
 }
 
-/// Truncate a string to `max` display chars, adding an ellipsis when cut.
-fn truncate(s: &str, max: usize) -> String {
+/// Fit a string to exactly `width` terminal columns: cut it with an ellipsis
+/// when too wide, else pad it with spaces. Wide (e.g. CJK) characters take
+/// two columns, so `format!` padding, which counts chars, cannot align them.
+fn fit(s: &str, width: usize) -> String {
     let s = s.replace(['\n', '\r'], " ");
-    if s.chars().count() <= max {
-        s
+    let mut out = String::new();
+    let mut used = 0;
+    if s.width() <= width {
+        out = s;
+        used = out.width();
     } else {
-        let taken: String = s.chars().take(max.saturating_sub(1)).collect();
-        format!("{taken}…")
+        for c in s.chars() {
+            let w = c.width().unwrap_or(0);
+            if used + w + 1 > width {
+                break;
+            }
+            out.push(c);
+            used += w;
+        }
+        out.push('…');
+        used += 1;
+    }
+    out.push_str(&" ".repeat(width.saturating_sub(used)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_pads_and_cuts_by_display_width() {
+        assert_eq!(fit("abc", 5), "abc  ");
+        assert_eq!(fit("abcdef", 5), "abcd…");
+        assert_eq!(fit("a\nb", 3), "a b");
+        // Each CJK char takes two columns.
+        assert_eq!(fit("日本", 6), "日本  ");
+        assert_eq!(fit("日本語の", 6), "日本… ");
+        for s in [
+            "日本語のタイトル",
+            "mixed 日本 text",
+            "ascii only title here",
+        ] {
+            assert_eq!(fit(s, 10).width(), 10);
+        }
     }
 }
