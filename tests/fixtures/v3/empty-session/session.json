@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_71eaaf5c-e681-468c-8420-527d41f909a1",
+  "title": "New Session",
+  "agentMode": "vibe",
+  "workspacePaths": [
+    "/redacted/project"
+  ],
+  "rootPaths": [
+    "/redacted/project"
+  ],
+  "createdAt": "2026-12-19T08:54:20.742Z",
+  "lastModifiedAt": "2026-12-19T08:54:20.830Z",
+  "workflowLaunch": "when-asked",
+  "semanticReviewEnabled": true,
+  "disableAutoCompaction": false,
+  "ftaEnabled": false,
+  "workflowsEnabled": false,
+  "codeReviewEnabled": false,
+  "sessionAwarenessEnabled": false,
+  "sessionMessagingEnabled": false,
+  "cloudSessionsEnabled": false,
+  "localSessionsEnabled": false,
+  "universalBackgroundTool": true,
+  "autoMoveToBackground": true,
+  "specPlanEnabled": false,
+  "specWorkflow": "quick",
+  "specSkipClarificationEnabled": true,
+  "memoryConfig": {
+    "mode": "disabled",
+    "reflection": false
+  },
+  "memoryConfigSource": "explicit",
+  "memoryToolProfile": "legacy",
+  "_meta": {
+    "kiro": {
+      "settings": {
+        "sessionRecap": {
+          "enabled": false
+        },
+        "workflows": {
+          "enabled": false
+        },
+        "goal": {
+          "enabled": true
+        },
+        "codeIntelligence": {
+          "enabled": true
+        },
+        "knowledge": {
+          "enabled": true
+        },
+        "thinking": {
+          "enabled": true
+        },
+        "largeToolOutputHandler": {
+          "enabled": true
+        },
+        "workflowNotifications": {
+          "enabled": false,
+          "delivery": "steer"
+        },
+        "universalBackgroundTool": {
+          "enabled": true,
+          "autoMoveToBackground": true
+        },
+        "codeReview": {
+          "enabled": false
+        },
+        "approveForMe": {
+          "lastLineVerdict": true
+        },
+        "memory": {
+          "mode": "disabled",
+          "reflection": false
+        },
+        "userMemoryOptIn": {
+          "enabled": false
+        },
+        "sessionTools": {
+          "awareness": {
+            "enabled": false
+          },
+          "messaging": {
+            "enabled": false
+          },
+          "local": {
+            "enabled": false
+          },
+          "cloud": {
+            "enabled": false
+          }
+        }
+      },
+      "executionTarget": {
+        "kind": "local"
+      }
+    }
+  },
+  "autopilot": true
+}
