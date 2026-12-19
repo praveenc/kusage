@@ -10,11 +10,12 @@
 - [ ] Decide scope: disk is the primary source (now clearly viable). An optional `--account` flag would use ACP `_kiro/account/getUsage` for billing-cycle totals.
 
 ## P1 — Refactor to a version-neutral core (no behavior change; all 15 tests stay green)
-- [ ] Add a `normalized` module with `NormalizedSession { id, source: V2|V3, cwd, title, model_id, agent: Option, effort: Option, created, updated, turns }` and `NormalizedTurn { id/execution_id, end: Option<OffsetDateTime>, credits, status, duration, tool_calls, tool_failures, mcp_calls, sub_agents: Vec<name>, requests: Option, context_pct: Option, tokens: Option }`. Timestamps are parsed once, at load.
-- [ ] Move `Status::from_end_reason` (aggregate.rs:26-33) into the v2 adapter. Add a v3 mapping from stopReason.
-- [ ] Have `aggregate` take `&[NormalizedSession]` and change the import at aggregate.rs:12. Remove the duplicated window closure (145-155 vs 289-299). Replace the tuple maps (168-170) with accumulator structs so a By Agent group is a one-liner. Make rank ties deterministic (255-278).
-- [ ] ⚡ Turn the test fixtures into normalized builders (aggregate.rs:362-412). Keep the v2 JSON fixture only in the v2 loader tests (model.rs:181-225).
-- [ ] ⚡ Small fixes: DayRow doc vs sort (aggregate.rs:73 vs 241-242); `project_label` on Windows paths (125); `truncate` should use display width (render.rs:268-276).
+Done in #5: `src/normalized.rs` holds the shared types; the v2 adapter is in `src/model.rs`. Line refs below are at a49f576.
+- [x] Add a `normalized` module with `NormalizedSession { id, source: V2|V3, cwd, title, model_id, agent: Option, effort: Option, created, updated, turns }` and `NormalizedTurn { id/execution_id, end: Option<OffsetDateTime>, credits, status, duration, tool_calls, tool_failures, mcp_calls, sub_agents: Vec<name>, requests: Option, context_pct: Option, tokens: Option }`. Timestamps are parsed once, at load.
+- [x] Move `Status::from_end_reason` (aggregate.rs:26-33) into the v2 adapter. Add a v3 mapping from stopReason.
+- [x] Have `aggregate` take `&[NormalizedSession]` and change the import at aggregate.rs:12. Remove the duplicated window closure (145-155 vs 289-299). Replace the tuple maps (168-170) with accumulator structs so a By Agent group is a one-liner. Make rank ties deterministic (255-278).
+- [x] ⚡ Turn the test fixtures into normalized builders (aggregate.rs:362-412). Keep the v2 JSON fixture only in the v2 loader tests (model.rs:181-225).
+- [x] ⚡ Small fixes: DayRow doc vs sort (aggregate.rs:73 vs 241-242); `project_label` on Windows paths (125); `truncate` should use display width (render.rs:268-276).
 
 ## P2 — v3 loader
 - [ ] `loader::v3`: resolve `$KIRO_HOME|~/.kiro` + `/sessions`; walk `<16-hex>/sess_*/` and **exclude `sessions/cli/`** (the v2 store). Read `session.json` first and skip early:

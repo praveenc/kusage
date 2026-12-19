@@ -1,46 +1,15 @@
-//! Aggregation of parsed sessions into the metrics the report renders.
+//! Aggregation of normalized sessions into the metrics the report renders.
 //!
-//! Everything here is pure: it takes `&[Session]` and produces owned summary
-//! structs. Time handling uses the `end_timestamp` of each turn (falling back
-//! to the session `updated_at`) to bucket usage by day and to apply the
+//! Everything here is pure: it takes `&[NormalizedSession]` and produces owned
+//! summary structs. Time handling uses the end time of each turn (falling back
+//! to the session's updated time) to bucket usage by day and to apply the
 //! `--since` time window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use time::{Date, OffsetDateTime};
 
-use crate::model::{Session, UserTurnMetadata};
-
-/// Status of a session or turn, derived from Kiro's `end_reason`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Status {
-    /// Turn completed normally (`UserTurnEnd`).
-    Ok,
-    /// Turn was cancelled or interrupted (`Cancelled`).
-    Cancelled,
-    /// Turn errored or a tool use was rejected (`Error`, `ToolUseRejected`).
-    Error,
-}
-
-impl Status {
-    fn from_end_reason(reason: Option<&str>) -> Status {
-        match reason {
-            Some("UserTurnEnd") => Status::Ok,
-            Some("Cancelled") => Status::Cancelled,
-            Some("Error") | Some("ToolUseRejected") => Status::Error,
-            _ => Status::Ok,
-        }
-    }
-
-    /// A compact glyph for the recent feed (✓ / ~ / ✗).
-    pub fn glyph(&self) -> char {
-        match self {
-            Status::Ok => '✓',
-            Status::Cancelled => '~',
-            Status::Error => '✗',
-        }
-    }
-}
+use crate::normalized::{NormalizedSession, NormalizedTurn, Status};
 
 /// Top-level totals across all included sessions.
 #[derive(Debug, Default, Clone)]
@@ -70,7 +39,7 @@ pub struct GroupRow {
     pub pct: f64,
 }
 
-/// Per-day usage, ordered oldest to newest.
+/// Per-day usage, ordered newest to oldest.
 #[derive(Debug, Clone)]
 pub struct DayRow {
     pub date: Date,
@@ -99,30 +68,61 @@ pub struct Report {
     pub recent: Vec<RecentRow>,
 }
 
-/// Parse an ISO-8601 timestamp Kiro emits (RFC 3339, e.g. `2026-07-02T18:38:27.469426Z`).
-fn parse_ts(s: &str) -> Option<OffsetDateTime> {
-    OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok()
+/// Running totals for one By Model / By Project group.
+#[derive(Debug, Default)]
+struct GroupAcc {
+    credits: f64,
+    sessions: usize,
+    turns: usize,
 }
 
-/// Best available timestamp for a session: latest turn end, else `updated_at`,
-/// else `created_at`.
-fn session_time(session: &Session) -> Option<OffsetDateTime> {
+/// Running totals for one By Day bucket.
+#[derive(Debug, Default)]
+struct DayAcc {
+    credits: f64,
+    sessions: usize,
+}
+
+/// A turn is in-window when there is no cutoff, or it ended on/after the
+/// cutoff. Turns without an end time are kept only when there is no window
+/// (we cannot place them in time otherwise).
+fn in_window(turn: &NormalizedTurn, since: Option<OffsetDateTime>) -> bool {
+    match since {
+        None => true,
+        Some(cutoff) => turn.end.is_some_and(|t| t >= cutoff),
+    }
+}
+
+/// The session's in-window turns.
+fn window_turns(
+    session: &NormalizedSession,
+    since: Option<OffsetDateTime>,
+) -> impl Iterator<Item = &NormalizedTurn> {
+    session.turns.iter().filter(move |t| in_window(t, since))
+}
+
+/// Best available timestamp for a session: latest turn end, else updated,
+/// else created.
+fn session_time(session: &NormalizedSession) -> Option<OffsetDateTime> {
     session
-        .turns()
+        .turns
         .iter()
-        .filter_map(|t| t.end_timestamp.as_deref())
-        .filter_map(parse_ts)
+        .filter_map(|t| t.end)
         .max()
-        .or_else(|| session.updated_at.as_deref().and_then(parse_ts))
-        .or_else(|| session.created_at.as_deref().and_then(parse_ts))
+        .or(session.updated)
+        .or(session.created)
 }
 
 /// Shorten a project path to a readable label (last two path components).
+/// Splits on `/` and `\` so Windows paths work too.
 fn project_label(cwd: Option<&str>) -> String {
     let Some(cwd) = cwd else {
         return "(unknown)".to_string();
     };
-    let parts: Vec<&str> = cwd.trim_end_matches('/').split('/').collect();
+    let parts: Vec<&str> = cwd
+        .trim_end_matches(['/', '\\'])
+        .split(['/', '\\'])
+        .collect();
     match parts.as_slice() {
         [.., a, b] => format!("{a}/{b}"),
         [a] => a.to_string(),
@@ -138,71 +138,45 @@ fn project_label(cwd: Option<&str>) -> String {
 /// By Day sections all agree on the same date range. Recent Sessions lists
 /// sessions with any in-window activity, using their in-window totals.
 /// `top_n` limits the By-X breakdowns and recent feed length.
-pub fn aggregate(sessions: &[Session], since: Option<OffsetDateTime>, top_n: usize) -> Report {
-    // A turn is in-window when it has no cutoff, or its end timestamp is on/after
-    // the cutoff. Turns without a parseable timestamp are kept only when there is
-    // no window (we cannot place them in time otherwise).
-    let turn_in_window = |turn: &UserTurnMetadata| -> bool {
-        match since {
-            None => true,
-            Some(cutoff) => turn
-                .end_timestamp
-                .as_deref()
-                .and_then(parse_ts)
-                .map(|t| t >= cutoff)
-                .unwrap_or(false),
-        }
-    };
-
+pub fn aggregate(
+    sessions: &[NormalizedSession],
+    since: Option<OffsetDateTime>,
+    top_n: usize,
+) -> Report {
     // Sessions with at least one in-window turn.
-    let included: Vec<&Session> = sessions
+    let included: Vec<&NormalizedSession> = sessions
         .iter()
-        .filter(|s| s.turns().iter().any(turn_in_window))
+        .filter(|s| window_turns(s, since).next().is_some())
         .collect();
 
     let mut summary = Summary {
         sessions: included.len(),
         ..Default::default()
     };
-
-    let mut model_credits: HashMap<String, (f64, usize, usize)> = HashMap::new();
-    let mut project_credits: HashMap<String, (f64, usize, usize)> = HashMap::new();
-    let mut day_credits: HashMap<Date, (f64, usize)> = HashMap::new();
+    let mut by_model: HashMap<String, GroupAcc> = HashMap::new();
+    let mut by_project: HashMap<String, GroupAcc> = HashMap::new();
+    let mut by_day: HashMap<Date, DayAcc> = HashMap::new();
 
     for session in &included {
-        let model = session.model_id().unwrap_or("(unknown)").to_string();
-        let project = project_label(session.cwd.as_deref());
-
         let mut s_credits = 0.0;
         let mut s_turns = 0usize;
-        let mut days_seen: std::collections::HashSet<Date> = std::collections::HashSet::new();
+        let mut days_seen: HashSet<Date> = HashSet::new();
 
-        for turn in session.turns() {
-            if !turn_in_window(turn) {
-                continue;
-            }
-            let t_credits = turn.credits();
-            s_credits += t_credits;
+        for turn in window_turns(session, since) {
+            s_credits += turn.credits;
             s_turns += 1;
 
             summary.turns += 1;
-            summary.credits += t_credits;
-            summary.requests += turn.total_request_count.unwrap_or(0);
-            summary.tool_uses += turn.builtin_tool_uses.unwrap_or(0);
-            summary.input_tokens += turn.input_token_count.unwrap_or(0);
-            summary.output_tokens += turn.output_token_count.unwrap_or(0);
-            if let Some(d) = turn.turn_duration {
-                summary.duration_secs += d.as_secs_f64();
-            }
+            summary.credits += turn.credits;
+            summary.requests += turn.requests.unwrap_or(0);
+            summary.tool_uses += turn.tool_calls.unwrap_or(0);
+            summary.input_tokens += turn.input_tokens.unwrap_or(0);
+            summary.output_tokens += turn.output_tokens.unwrap_or(0);
+            summary.duration_secs += turn.duration_secs.unwrap_or(0.0);
 
             // Bucket credits by the day the turn ended, and track the date range.
-            if let Some(day) = turn
-                .end_timestamp
-                .as_deref()
-                .and_then(parse_ts)
-                .map(|t| t.date())
-            {
-                day_credits.entry(day).or_insert((0.0, 0)).0 += t_credits;
+            if let Some(day) = turn.end.map(|t| t.date()) {
+                by_day.entry(day).or_default().credits += turn.credits;
                 days_seen.insert(day);
                 summary.first_day = Some(summary.first_day.map_or(day, |d| d.min(day)));
                 summary.last_day = Some(summary.last_day.map_or(day, |d| d.max(day)));
@@ -211,67 +185,61 @@ pub fn aggregate(sessions: &[Session], since: Option<OffsetDateTime>, top_n: usi
 
         // Count this session once per day it was active in-window.
         for day in days_seen {
-            day_credits.entry(day).or_insert((0.0, 0)).1 += 1;
+            by_day.entry(day).or_default().sessions += 1;
         }
 
-        let m = model_credits.entry(model).or_insert((0.0, 0, 0));
-        m.0 += s_credits;
-        m.1 += 1;
-        m.2 += s_turns;
-
-        let p = project_credits.entry(project).or_insert((0.0, 0, 0));
-        p.0 += s_credits;
-        p.1 += 1;
-        p.2 += s_turns;
+        let model = session.model_id.as_deref().unwrap_or("(unknown)");
+        for acc in [
+            by_model.entry(model.to_string()).or_default(),
+            by_project
+                .entry(project_label(session.cwd.as_deref()))
+                .or_default(),
+        ] {
+            acc.credits += s_credits;
+            acc.sessions += 1;
+            acc.turns += s_turns;
+        }
     }
 
     let total = summary.credits.max(f64::EPSILON);
 
-    let by_model = rank_groups(model_credits, total, top_n);
-    let by_project = rank_groups(project_credits, total, top_n);
-
-    let mut by_day: Vec<DayRow> = day_credits
+    let mut by_day: Vec<DayRow> = by_day
         .into_iter()
-        .map(|(date, (credits, sessions))| DayRow {
+        .map(|(date, acc)| DayRow {
             date,
-            credits,
-            sessions,
+            credits: acc.credits,
+            sessions: acc.sessions,
         })
         .collect();
     // Most recent day first, matching the reverse-chronological Recent feed.
     by_day.sort_by_key(|r| std::cmp::Reverse(r.date));
 
-    let recent = build_recent(&included, since, top_n);
-
     Report {
         summary,
-        by_model,
-        by_project,
+        by_model: rank_groups(by_model, total, top_n),
+        by_project: rank_groups(by_project, total, top_n),
         by_day,
-        recent,
+        recent: build_recent(&included, since, top_n),
     }
 }
 
-/// Turn a label -> (credits, sessions, turns) map into a ranked, truncated list.
-fn rank_groups(
-    map: HashMap<String, (f64, usize, usize)>,
-    total: f64,
-    top_n: usize,
-) -> Vec<GroupRow> {
+/// Turn a label -> totals map into a ranked, truncated list. Ties on credits
+/// are broken by label, so the order is stable from run to run.
+fn rank_groups(map: HashMap<String, GroupAcc>, total: f64, top_n: usize) -> Vec<GroupRow> {
     let mut rows: Vec<GroupRow> = map
         .into_iter()
-        .map(|(label, (credits, sessions, turns))| GroupRow {
+        .map(|(label, acc)| GroupRow {
             label,
-            sessions,
-            turns,
-            credits,
-            pct: credits / total * 100.0,
+            sessions: acc.sessions,
+            turns: acc.turns,
+            credits: acc.credits,
+            pct: acc.credits / total * 100.0,
         })
         .collect();
     rows.sort_by(|a, b| {
         b.credits
-            .partial_cmp(&a.credits)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .total_cmp(&a.credits)
+            .then_with(|| a.label.cmp(&b.label))
     });
     rows.truncate(top_n);
     rows
@@ -282,50 +250,24 @@ fn rank_groups(
 /// Credits and status reflect only in-window turns (see [`aggregate`]), so the
 /// feed agrees with the rest of the report under a `--since` window.
 fn build_recent(
-    sessions: &[&Session],
+    sessions: &[&NormalizedSession],
     since: Option<OffsetDateTime>,
     top_n: usize,
 ) -> Vec<RecentRow> {
-    let turn_in_window = |turn: &UserTurnMetadata| -> bool {
-        match since {
-            None => true,
-            Some(cutoff) => turn
-                .end_timestamp
-                .as_deref()
-                .and_then(parse_ts)
-                .map(|t| t >= cutoff)
-                .unwrap_or(false),
-        }
-    };
-
-    // In-window credit total for a session.
-    let win_credits = |s: &Session| -> f64 {
-        s.turns()
-            .iter()
-            .filter(|t| turn_in_window(t))
-            .map(|t| t.credits())
-            .sum()
-    };
+    let win_credits =
+        |s: &NormalizedSession| -> f64 { window_turns(s, since).map(|t| t.credits).sum() };
 
     // Order by most recent activity, newest first.
-    let mut ordered: Vec<(&Session, Option<OffsetDateTime>)> =
+    let mut ordered: Vec<(&NormalizedSession, Option<OffsetDateTime>)> =
         sessions.iter().map(|s| (*s, session_time(s))).collect();
     ordered.sort_by_key(|x| std::cmp::Reverse(x.1));
     ordered.truncate(top_n);
+
     let mut rows = Vec::with_capacity(ordered.len());
     for (i, (session, when)) in ordered.iter().enumerate() {
         let credits = win_credits(session);
         // Status: worst in-window turn status wins (Error > Cancelled > Ok).
-        let status = session
-            .turns()
-            .iter()
-            .filter(|t| turn_in_window(t))
-            .map(|t| Status::from_end_reason(t.end_reason.as_deref()))
-            .fold(Status::Ok, |acc, s| match (acc, s) {
-                (Status::Error, _) | (_, Status::Error) => Status::Error,
-                (Status::Cancelled, _) | (_, Status::Cancelled) => Status::Cancelled,
-                _ => Status::Ok,
-            });
+        let status = window_turns(session, since).fold(Status::Ok, |acc, t| acc.worst(t.status));
 
         // Delta vs the next-older session in the feed.
         let delta_pct = ordered.get(i + 1).and_then(|(prev, _)| {
@@ -341,7 +283,7 @@ fn build_recent(
             .title
             .clone()
             .or_else(|| session.cwd.clone())
-            .unwrap_or_else(|| session.session_id.clone());
+            .unwrap_or_else(|| session.id.clone());
 
         rows.push(RecentRow {
             title,
@@ -357,38 +299,43 @@ fn build_recent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Session;
+    use crate::normalized::{parse_ts, Source};
 
-    /// Build a session with a given model, cwd, and a list of
-    /// (credits, end_reason, end_timestamp) turns.
-    fn make_session(id: &str, model: &str, cwd: &str, turns: &[(f64, &str, &str)]) -> Session {
-        let turns_json: Vec<String> = turns
-            .iter()
-            .map(|(c, reason, ts)| {
-                format!(
-                    r#"{{"end_reason":"{reason}","end_timestamp":"{ts}",
-                        "metering_usage":[{{"value":{c},"unit":"credit"}}]}}"#
-                )
-            })
-            .collect();
-        let json = format!(
-            r#"{{
-                "session_id":"{id}",
-                "cwd":"{cwd}",
-                "updated_at":"{updated}",
-                "title":"t-{id}",
-                "session_state":{{
-                    "rts_model_state":{{"model_info":{{"model_id":"{model}"}}}},
-                    "conversation_metadata":{{"user_turn_metadatas":[{turns}]}}
-                }}
-            }}"#,
-            updated = turns.last().map(|t| t.2).unwrap_or("2026-07-01T00:00:00Z"),
-            turns = turns_json.join(","),
-        );
-        serde_json::from_str(&json).expect("session parses")
+    fn status(s: &str) -> Status {
+        match s {
+            "Cancelled" => Status::Cancelled,
+            "Error" => Status::Error,
+            _ => Status::Ok,
+        }
     }
 
-    fn fixtures() -> Vec<Session> {
+    /// Build a session with a given model, cwd, and a list of
+    /// (credits, status, end_timestamp) turns.
+    fn make_session(
+        id: &str,
+        model: &str,
+        cwd: &str,
+        turns: &[(f64, &str, &str)],
+    ) -> NormalizedSession {
+        NormalizedSession {
+            id: id.to_string(),
+            source: Source::V2,
+            cwd: Some(cwd.to_string()),
+            title: Some(format!("t-{id}")),
+            model_id: Some(model.to_string()),
+            agent: None,
+            effort: None,
+            created: None,
+            updated: parse_ts(turns.last().map(|t| t.2).unwrap_or("2026-07-01T00:00:00Z")),
+            turns: turns
+                .iter()
+                .map(|(c, s, ts)| NormalizedTurn::new(*c, status(s), parse_ts(ts)))
+                .collect(),
+            unattributed_credits: 0.0,
+        }
+    }
+
+    fn fixtures() -> Vec<NormalizedSession> {
         vec![
             make_session(
                 "s1",
@@ -535,5 +482,49 @@ mod tests {
         let r = aggregate(&[old], Some(cutoff), 10);
         assert_eq!(r.summary.sessions, 0);
         assert_eq!(r.by_day.len(), 0);
+    }
+
+    #[test]
+    fn project_label_handles_unix_and_windows_paths() {
+        assert_eq!(project_label(Some("/a/proj-x")), "a/proj-x");
+        assert_eq!(project_label(Some("/a/proj-y/")), "a/proj-y");
+        assert_eq!(project_label(Some(r"C:\Users\me\proj")), "me/proj");
+        assert_eq!(project_label(Some(r"C:\Users\me\proj\")), "me/proj");
+        assert_eq!(project_label(Some("proj-z")), "proj-z");
+        assert_eq!(project_label(None), "(unknown)");
+    }
+
+    #[test]
+    fn rank_ties_break_by_label() {
+        let sessions = vec![
+            make_session(
+                "a",
+                "zeta",
+                "/p/z",
+                &[(1.0, "UserTurnEnd", "2026-07-01T10:00:00Z")],
+            ),
+            make_session(
+                "b",
+                "alpha",
+                "/p/a",
+                &[(1.0, "UserTurnEnd", "2026-07-01T10:00:00Z")],
+            ),
+            make_session(
+                "c",
+                "mid",
+                "/p/m",
+                &[(1.0, "UserTurnEnd", "2026-07-01T10:00:00Z")],
+            ),
+        ];
+        let r = aggregate(&sessions, None, 10);
+        let labels: Vec<&str> = r.by_model.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(labels, ["alpha", "mid", "zeta"]);
+    }
+
+    #[test]
+    fn worst_status_orders_error_over_cancelled() {
+        assert_eq!(Status::Ok.worst(Status::Cancelled), Status::Cancelled);
+        assert_eq!(Status::Cancelled.worst(Status::Error), Status::Error);
+        assert_eq!(Status::Ok.worst(Status::Ok), Status::Ok);
     }
 }

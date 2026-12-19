@@ -1,4 +1,5 @@
-//! Data model for Kiro CLI session metadata.
+//! Data model for Kiro CLI v2 session metadata, and its adapter to
+//! [`NormalizedSession`].
 //!
 //! Kiro CLI stores each chat session as a sidecar JSON file at
 //! `~/.kiro/sessions/cli/<uuid>.json`. Each file holds session-level metadata
@@ -12,6 +13,8 @@
 #![allow(dead_code)]
 
 use serde::Deserialize;
+
+use crate::normalized::{parse_ts, NormalizedSession, NormalizedTurn, Source, Status};
 
 /// A single Kiro CLI session, parsed from one `<uuid>.json` sidecar file.
 #[derive(Debug, Clone, Deserialize)]
@@ -173,6 +176,51 @@ impl Session {
     }
 }
 
+/// Map a v2 `end_reason`. Unknown or missing values count as Ok.
+fn status_from_end_reason(reason: Option<&str>) -> Status {
+    match reason {
+        Some("Cancelled") => Status::Cancelled,
+        Some("Error" | "ToolUseRejected") => Status::Error,
+        _ => Status::Ok,
+    }
+}
+
+impl From<&UserTurnMetadata> for NormalizedTurn {
+    fn from(t: &UserTurnMetadata) -> Self {
+        NormalizedTurn {
+            duration_secs: t.turn_duration.map(|d| d.as_secs_f64()),
+            requests: t.total_request_count,
+            tool_calls: t.builtin_tool_uses,
+            context_pct: t.context_usage_percentage,
+            input_tokens: t.input_token_count,
+            output_tokens: t.output_token_count,
+            ..NormalizedTurn::new(
+                t.credits(),
+                status_from_end_reason(t.end_reason.as_deref()),
+                t.end_timestamp.as_deref().and_then(parse_ts),
+            )
+        }
+    }
+}
+
+impl From<Session> for NormalizedSession {
+    fn from(s: Session) -> Self {
+        NormalizedSession {
+            source: Source::V2,
+            model_id: s.model_id().map(str::to_string),
+            agent: s.agent_name().map(str::to_string),
+            effort: None,
+            created: s.created_at.as_deref().and_then(parse_ts),
+            updated: s.updated_at.as_deref().and_then(parse_ts),
+            turns: s.turns().iter().map(NormalizedTurn::from).collect(),
+            unattributed_credits: 0.0,
+            id: s.session_id,
+            cwd: s.cwd,
+            title: s.title,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +307,42 @@ mod tests {
         assert_eq!(s.turns().len(), 0);
         assert_eq!(s.credits(), 0.0);
         assert_eq!(s.model_id(), None);
+    }
+
+    #[test]
+    fn end_reasons_map_to_status() {
+        assert_eq!(status_from_end_reason(Some("UserTurnEnd")), Status::Ok);
+        assert_eq!(status_from_end_reason(Some("Cancelled")), Status::Cancelled);
+        assert_eq!(status_from_end_reason(Some("Error")), Status::Error);
+        assert_eq!(
+            status_from_end_reason(Some("ToolUseRejected")),
+            Status::Error
+        );
+        assert_eq!(status_from_end_reason(Some("Weird")), Status::Ok);
+        assert_eq!(status_from_end_reason(None), Status::Ok);
+    }
+
+    #[test]
+    fn normalizes_v2_session() {
+        let n = NormalizedSession::from(sample());
+        assert_eq!(n.id, "abc-123");
+        assert_eq!(n.source, Source::V2);
+        assert_eq!(n.model_id.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(n.agent.as_deref(), Some("kiro_default"));
+        assert_eq!(n.title.as_deref(), Some("build a thing"));
+        assert_eq!(n.updated, parse_ts("2026-07-01T10:30:00Z"));
+        assert_eq!(n.unattributed_credits, 0.0);
+        assert_eq!(n.turns.len(), 2);
+
+        let t = &n.turns[0];
+        assert!((t.credits - 2.0).abs() < 1e-9);
+        assert_eq!(t.status, Status::Ok);
+        assert_eq!(t.end, parse_ts("2026-07-01T10:10:00Z"));
+        assert_eq!(t.duration_secs, Some(12.5));
+        assert_eq!(t.requests, Some(3));
+        assert_eq!(t.tool_calls, Some(5));
+        assert_eq!(n.turns[1].status, Status::Cancelled);
+        assert_eq!(n.turns[1].duration_secs, None);
     }
 
     #[test]

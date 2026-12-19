@@ -229,9 +229,9 @@ fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
     }
     for (i, row) in rows.iter().enumerate() {
         let glyph_color = match row.status {
-            crate::aggregate::Status::Ok => Palette::GREEN,
-            crate::aggregate::Status::Cancelled => Palette::YELLOW,
-            crate::aggregate::Status::Error => Palette::RED,
+            crate::normalized::Status::Ok => Palette::GREEN,
+            crate::normalized::Status::Cancelled => Palette::YELLOW,
+            crate::normalized::Status::Error => Palette::RED,
         };
         let glyph = paint(mode, glyph_color, &row.status.glyph().to_string());
         let title = truncate(&row.title, 38);

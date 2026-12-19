@@ -9,6 +9,7 @@
 mod aggregate;
 mod loader;
 mod model;
+mod normalized;
 mod output;
 mod render;
 mod style;
