@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataModelVersion": 1,
+  "id": "sess_618c5884-4c9f-4fd2-945a-9abd4ca73db3",
+  "title": "REDACTED",
+  "agentMode": "vibe",
+  "workspacePaths": [
+    "/redacted/project"
+  ],
+  "rootPaths": [
+    "/redacted/project"
+  ],
+  "createdAt": "2026-12-19T08:57:04.445Z",
+  "lastModifiedAt": "2026-12-19T08:57:09.107Z",
+  "modelId": "qwen3-coder-next",
+  "modelNamedBy": {
+    "modelId": "qwen3-coder-next",
+    "by": "client"
+  },
+  "autopilot": true,
+  "workflowLaunch": "when-asked",
+  "contextSnapshotModelDisplay": {
+    "modelId": "qwen3-coder-next",
+    "display": "qwen3-coder-next"
+  },
+  "skillCatalogueContextWindow": {
+    "modelId": "qwen3-coder-next",
+    "tokens": 256000
+  },
+  "semanticReviewEnabled": true,
+  "disableAutoCompaction": false,
+  "ftaEnabled": false,
+  "workflowsEnabled": false,
+  "specPlanEnabled": false,
+  "specWorkflow": "quick",
+  "specSkipClarificationEnabled": true,
+  "memoryConfig": {
+    "mode": "disabled",
+    "reflection": false
+  },
+  "memoryConfigSource": "legacy",
+  "memoryToolProfile": "legacy",
+  "status": "idle",
+  "_meta": {
+    "kiro": {}
+  }
+}
