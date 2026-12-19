@@ -10,7 +10,7 @@ Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one
 ## File map
 | File | Lines | Role |
 |---|---|---|
-| Cargo.toml | 29 | crate `kusage` 0.1.0, edition 2021, rust-version 1.75 (**stale**, see Build); deps 17-23; release profile lto/strip/cgu=1 25-29 |
+| Cargo.toml | 29 | crate `kusage` 0.1.0, edition 2021, rust-version 1.88 (fixed in #4); deps 17-23; release profile lto/strip/cgu=1 25-29 |
 | src/main.rs | 79 | clap `Cli` 23-41; `main` 43-79 orchestrates load → aggregate → render/json |
 | src/loader.rs | 75 | `sessions_dir` 22-28; `load_sessions` 36-66; `parse_session_file` 69-75 |
 | src/model.rs | 272 | serde structs for v2 sidecar 17-130; accessors 132-173; tests + `SAMPLE` v2 fixture 176-271 |
@@ -64,7 +64,7 @@ Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one
 - `cargo build` clean (0 warnings), `cargo test` 15/15 pass (10 aggregate, 5 model), `clippy --all-targets` clean, `fmt --check` clean.
 - No tests for loader, output, render, style, main.
 - Fixtures encode v2 JSON shape: model.rs `SAMPLE` 181-225; aggregate.rs `make_session` 362-389 + `fixtures()` 391-412. Minimum valid file = `{"session_id":"x"}` (model.rs:255-262).
-- **MSRV is wrong**: Cargo.lock pins clap 4.6.1 (needs 1.85) and time 0.3.53 (needs 1.88); Cargo.toml:5 and README.md:13 claim 1.75.
+- MSRV 1.88, set by the locked `time` 0.3.53 (1.87 fails). CI checks it (`.github/workflows/ci.yml`).
 
 ## v2 coupling points (ranked by breakage risk if format changes)
 1. Path `sessions/cli` loader.rs:24,27 → silent "no data"
