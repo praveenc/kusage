@@ -76,9 +76,8 @@ fn bar(frac: f64, width: usize, color: Color, mode: ColorMode) -> String {
     let frac = frac.clamp(0.0, 1.0);
     let filled = (frac * width as f64).round() as usize;
     let filled = filled.min(width);
-    let bar: String = std::iter::repeat(FILLED)
-        .take(filled)
-        .chain(std::iter::repeat(EMPTY).take(width - filled))
+    let bar: String = std::iter::repeat_n(FILLED, filled)
+        .chain(std::iter::repeat_n(EMPTY, width - filled))
         .collect();
     paint(mode, color, &bar)
 }
