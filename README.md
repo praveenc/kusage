@@ -10,7 +10,7 @@ A local, fast Rust CLI that turns [Kiro CLI](https://kiro.dev)'s session data in
 > `kusage` targets **Kiro CLI v2** (the current release). Kiro CLI v3 is on the way; support for its data format will follow once it lands.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Local only](https://img.shields.io/badge/network-none-brightgreen.svg)](#privacy)
 
 <img src="docs/assets/kusage-dashboard.png" alt="kusage dashboard showing summary, by-model, by-project, by-day, and recent sessions" width="600">
