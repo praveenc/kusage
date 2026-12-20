@@ -6,7 +6,8 @@
 
 use serde::Serialize;
 
-use crate::aggregate::{Report, Status};
+use crate::aggregate::Report;
+use crate::normalized::Status;
 
 #[derive(Serialize)]
 struct JsonReport {

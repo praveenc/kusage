@@ -2,7 +2,8 @@
 //!
 //! Kiro stores CLI sessions at `~/.kiro/sessions/cli/<uuid>.json`. This module
 //! locates that directory (respecting a `KIRO_HOME`/`KIRO_DIR` override), reads
-//! every `*.json` sidecar, and parses each into a [`Session`]. Malformed or
+//! every `*.json` sidecar, and parses each into a [`Session`], then converts it
+//! to a [`NormalizedSession`]. Malformed or
 //! partial files are skipped rather than aborting the whole load, so one bad
 //! file never blocks the report.
 
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::model::Session;
+use crate::normalized::NormalizedSession;
 
 /// Resolve the directory that holds Kiro CLI session sidecar files.
 ///
@@ -33,7 +35,7 @@ pub fn sessions_dir() -> Result<PathBuf> {
 /// were skipped due to read or parse errors. An empty or missing directory
 /// yields an empty vector (not an error), so callers can render a friendly
 /// "no data" state.
-pub fn load_sessions(dir: &Path) -> Result<(Vec<Session>, usize)> {
+pub fn load_sessions(dir: &Path) -> Result<(Vec<NormalizedSession>, usize)> {
     if !dir.exists() {
         return Ok((Vec::new(), 0));
     }
@@ -57,7 +59,7 @@ pub fn load_sessions(dir: &Path) -> Result<(Vec<Session>, usize)> {
             continue;
         }
         match parse_session_file(&path) {
-            Ok(session) => sessions.push(session),
+            Ok(session) => sessions.push(session.into()),
             Err(_) => skipped += 1,
         }
     }
