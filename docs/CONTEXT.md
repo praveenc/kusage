@@ -4,6 +4,8 @@
 > Line refs are `file:line` at that commit. If `git log -1` shows a newer HEAD, re-verify refs before editing (`git diff a49f576 -- <file>`).
 > Companion docs: `kusage/KIRO-V3-STORAGE.md` (what changed in Kiro v3 on disk), `kusage/UPGRADE-BACKLOG.md` (prioritized work).
 
+> Update 2026-12-30: line refs below predate `src/normalized.rs` (#5) and the v3 reader. See "v3 reader" for what was added.
+
 ## What it is
 Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one-shot ANSI usage dashboard (or JSON). Not a real TUI despite Cargo.toml:6 / main.rs:1-2 saying so. 1,744 lines total, no unsafe, no network.
 
@@ -19,6 +21,17 @@ Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one
 | src/output.rs | 117 | JSON DTOs 11-57; `status_str` 59-65; `to_json` 68-107 |
 | src/style.rs | 102 | `ColorMode` 13-20 + `detect` 26-35 (NO_COLOR, TTY, COLORTERM); `Palette` 57-63; paint/bold/dim/pct_color 66-102 |
 | README.md | 255 | features 7,24-26; v2-only note 10; MSRV badge 13; flags table 106-113; data path 206-219; tokens note 224-226 |
+
+## v3 reader (`--store v3`)
+| File | Role |
+|---|---|
+| src/loader_v3.rs | `sessions_dir`, `load_sessions`: walks `sessions/<hash>/sess_*/`, never follows symlinks, skips `cli/`. `LoadStats` says what was left out |
+| src/model_v3.rs | `parse_header`, `parse_trace`: pure. `Slot`/`Fill` read JSON leniently, up to the first mistake in a line. `Assembly` turns events into turns: `read_split` (estimates, background credits), `settle` (real credits replace estimates) |
+| src/normalized.rs | shared types; v3 fills `background`, `duration_ms`, `tool_denials` and `Status::Unfinished` |
+
+- The rules match those of a peer version of kusage, so that the two programs can be compared on the same store.
+- v3 titles are never loaded; Recent shows the project label. `style::clean` (dashboard) and `escape_unsafe` (JSON) keep control characters from the terminal. v2 output is unchanged.
+- `--since` applies to background credits too, even for a session with no turn in the window.
 
 ## CLI surface (main.rs:23-41, clap derive, no subcommands)
 - `--since <DAYS>` (26-28) → cutoff `now_utc − N×24h` (49-53); rolling window, not calendar days; negatives unvalidated.

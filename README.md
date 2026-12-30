@@ -7,7 +7,7 @@
 A local, fast Rust CLI that turns [Kiro CLI](https://kiro.dev)'s session data into a compact, professional usage dashboard: sessions, turns, requests, tool uses, and credits, broken down by model, project, and day.
 
 > [!NOTE]
-> `kusage` targets **Kiro CLI v2** (the current release). Kiro CLI v3 is on the way; support for its data format will follow once it lands.
+> `kusage` reads the **Kiro CLI v2** store by default. Add `--store v3` to read the **Kiro CLI v3** store. It shows one store at a time.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
@@ -89,6 +89,13 @@ kusage --top 5           # top 5 rows per section
 kusage --since 30 --top 8
 ```
 
+**Kiro CLI v3.** Read the v3 sessions instead of the v2 ones:
+
+```bash
+kusage --store v3
+kusage --store v3 --since 7
+```
+
 **Plain text.** Drop colors and the banner (useful for logs, notes, or copy-paste):
 
 ```bash
@@ -105,6 +112,7 @@ kusage [OPTIONS]
 
 | Flag | Description | Default |
 | --- | --- | --- |
+| `--store <v2\|v3>` | Which Kiro CLI session store to read | `v2` |
 | `--since <DAYS>` | Only include usage from the last N days | all history |
 | `--top <N>` | Limit ranked breakdowns and the recent feed to N rows | `10` |
 | `--json` | Emit machine-readable JSON instead of the dashboard | off |
@@ -127,6 +135,8 @@ kusage --json | jq -r '.by_model[0].label'
 kusage --json | jq -r '.by_day[] | [.date, .credits] | @tsv'
 ```
 
+With `--store v3`, the report also has `summary.tool_failures`, `summary.tool_denials`, `summary.background_credits` (credits charged outside every turn, not part of `summary.credits`) and `source` (format versions, and what was left out). `recent[].title` is `null`, because Kiro v3 makes titles from your first prompt.
+
 ### Reading the dashboard
 
 The dashboard has five sections, top to bottom:
@@ -137,13 +147,14 @@ The dashboard has five sections, top to bottom:
 | **By Model** | Which models you use most, ranked by credits, with an impact bar and a color-coded share. |
 | **By Project** | Same ranking, grouped by the working directory each session ran in. |
 | **By Day** | A day-by-day mini-bar timeline of credit usage, most recent day first. |
-| **Recent Sessions** | Your latest sessions in reverse-chronological order, with a status glyph and the change in credits versus the previous session. |
+| **Recent Sessions** | Your latest sessions in reverse-chronological order (by project for v3), with a status glyph and the change in credits versus the previous session. |
 
 Status glyphs in the recent feed:
 
 | Glyph | Meaning |
 | --- | --- |
 | `✓` | Completed normally |
+| `…` | Not finished: still running, or stopped with no end recorded (v3 only) |
 | `~` | Cancelled or interrupted |
 | `✗` | Ended in an error |
 
@@ -203,7 +214,7 @@ cargo fmt              # format
 <details open>
 <summary><strong>Where the data comes from</strong></summary>
 
-Kiro CLI stores each chat session as a JSON file at:
+Kiro CLI v2 stores each chat session as a JSON file at:
 
 ```
 ~/.kiro/sessions/cli/<session-uuid>.json
@@ -211,10 +222,18 @@ Kiro CLI stores each chat session as a JSON file at:
 
 Each file records per-turn metadata: credit metering, request and tool-use counts, timing, how the turn ended, and the model in use. `kusage` reads these files **read-only** and aggregates them. It never modifies Kiro's data.
 
-If your Kiro home lives somewhere else, point `kusage` at it:
+Kiro CLI v3 stores each session as a folder, which `--store v3` reads:
+
+```
+~/.kiro/sessions/<workspace-hash>/sess_<uuid>/{session.json,messages.jsonl}
+```
+
+A v3 turn that has no final cost yet, such as one still running, gets an estimate from the session's running credit total. Cloud sessions are not stored on your machine, so `kusage` can't see them.
+
+If your Kiro home lives somewhere else, point `kusage` at it with `KIRO_DIR` (or `KIRO_HOME`):
 
 ```bash
-export KIRO_DIR=/path/to/your/.kiro   # kusage reads $KIRO_DIR/sessions/cli
+export KIRO_DIR=/path/to/your/.kiro   # kusage reads $KIRO_DIR/sessions
 kusage
 ```
 
@@ -236,7 +255,7 @@ Kiro reports cost as **credits** (each model has a rate multiplier), not raw tok
 - No telemetry or analytics.
 - Read-only: it never writes to Kiro's session data.
 
-The only files it reads are your local Kiro session JSON files.
+The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them, and never prints message text or v3 titles.
 
 </details>
 

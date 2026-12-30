@@ -18,13 +18,14 @@ Done in #5: `src/normalized.rs` holds the shared types; the v2 adapter is in `sr
 - [x] ⚡ Small fixes: DayRow doc vs sort (aggregate.rs:73 vs 241-242); `project_label` on Windows paths (125); `truncate` should use display width (render.rs:268-276).
 
 ## P2 — v3 loader
-- [ ] `loader::v3`: resolve `$KIRO_HOME|~/.kiro` + `/sessions`; walk `<16-hex>/sess_*/` and **exclude `sessions/cli/`** (the v2 store). Read `session.json` first and skip early:
+Done with `--store v3` in `src/loader_v3.rs` and `src/model_v3.rs`. Still open: the `lastModifiedAt` early skip, MCP calls, sub-agent names and context %.
+- [x] `loader::v3`: resolve `$KIRO_HOME|~/.kiro` + `/sessions`; walk `<16-hex>/sess_*/` and **exclude `sessions/cli/`** (the v2 store). Read `session.json` first and skip early:
   - a file over 1 MB, or one whose `id` is not the folder name
   - an unknown `schemaVersion` major (warn)
   - a `lastModifiedAt` before the `--since` cutoff, without opening the jsonl (big win on a 3 GB store)
   - "New Session" with no turns (on 3.13 such a folder has no `messages.jsonl` at all)
-- [ ] serde structs with `#[serde(rename_all = "camelCase")]` that tolerate unknown fields and unknown event types. Stream **only the parent `messages.jsonl`** with `BufReader::lines()`. Count bad lines, and tolerate a truncated final line (live sessions hold a lease in `~/.kiro/session-leases/`, but leases can be stale, with a dead pid).
-- [ ] Turn assembly keyed by `turn_start.executionId` (file order and timestamps are not monotonic; never sort rows by timestamp):
+- [x] serde structs with `#[serde(rename_all = "camelCase")]` that tolerate unknown fields and unknown event types. Stream **only the parent `messages.jsonl`** with `BufReader::lines()`. Count bad lines, and tolerate a truncated final line (live sessions hold a lease in `~/.kiro/session-leases/`, but leases can be stale, with a dead pid).
+- [x] Turn assembly keyed by `turn_start.executionId` (file order and timestamps are not monotonic; never sort rows by timestamp):
   - credits: sum `usage_summary.promptTurnSummaries[unit=="credit"].usage` per turn. **Also read the last `session_metadata` `creditSplit`** (`main+delegated+auxiliary`): auxiliary credits are in no `usage_summary` (~15% of the 3.13 sample), and unfinished turns have only `creditSplit`. Decide in P1 whether the session total or the per-turn sum is the headline figure; at minimum, show the gap as unattributed credits.
   - duration: `elapsedTime` ms
   - end time: the `turn_end` timestamp
@@ -34,14 +35,14 @@ Done in #5: `src/normalized.rs` holds the shared types; the v2 adapter is in `sr
   - sub-agents: record `sub_agent_start.subAgentName`
   - context %: `session_metadata` with `key:"contextUsage"` → `value.usagePercentage`
   - a missing turn_end means running or stopped
-- [ ] Skip `snapshots/`, `publish.cursor` and `sub-executions/` by default. Open sub-executions only when per-agent tool stats are asked for, and never for credits.
-- [ ] Parse no message text, args or tool output beyond the fields above: traces hold customer data.
-- [ ] ⚡ Fixture tests from the P0 sample, plus synthetic edge cases: null usage, no turn_end, a truncated last line, a turn with a sub-agent, an `/agent` switch mid-session, a trailing-slash cwd.
+- [x] Skip `snapshots/`, `publish.cursor` and `sub-executions/` by default. Open sub-executions only when per-agent tool stats are asked for, and never for credits.
+- [x] Parse no message text, args or tool output beyond the fields above: traces hold customer data.
+- [x] ⚡ Fixture tests from the P0 sample, plus synthetic edge cases: null usage, no turn_end, a truncated last line, a turn with a sub-agent, an `/agent` switch mid-session, a trailing-slash cwd.
 
 ## P3 — Dual-store and detection
-- [ ] `--store auto|v2|v3|all`. `auto` means every store present; `sessions/cli` and the v3 buckets sit side by side under `~/.kiro/sessions/`. Tag each session with its source.
+- [ ] `--store auto|v2|v3|all` (`v2` and `v3` are done). `auto` means every store present; `sessions/cli` and the v3 buckets sit side by side under `~/.kiro/sessions/`. Tag each session with its source.
 - [ ] **Dedupe v2 sessions that were resumed in v3** (migration creates a v3 copy). The link field is still unknown (3.13 sample had no v2 sessions; check `~/.kiro/session-relationships/`); without one, use a heuristic (same cwd, same title, and the v3 created time after the v2 updated time) and warn.
-- [ ] Keep `KIRO_DIR` as a v2 override. Document `KIRO_HOME`.
+- [x] Keep `KIRO_DIR` as an override. Document `KIRO_HOME`.
 
 ## P4 — UX and output
 - [ ] **New: By Agent section and `--agent <name>` filter.** The agent comes from `agentMode`, with per-tool `_meta.kiro.agentMode` for `/agent` switches. Show work an agent did as a sub-agent (`subAgentName`) as "delegated turns" with no separate credit figure, because the cost stays on the parent turn.
