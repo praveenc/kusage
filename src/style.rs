@@ -90,6 +90,20 @@ pub fn dim(mode: ColorMode, text: &str) -> String {
     }
 }
 
+/// Whether a character can move the cursor, start an escape code, or reorder the
+/// text around it (C0, DEL and C1 controls, line separators, bidi marks).
+pub fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` with a space for each unsafe character, so that text from a session
+/// file can't control the terminal.
+pub fn clean(text: &str) -> String {
+    text.replace(is_unsafe, " ")
+}
+
 /// Choose a color for a percentage using calm thresholds.
 pub fn pct_color(pct: f64) -> Color {
     if pct >= 50.0 {
@@ -98,5 +112,19 @@ pub fn pct_color(pct: f64) -> Color {
         Palette::YELLOW
     } else {
         Palette::GREEN
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_blanks_every_control_character() {
+        assert_eq!(
+            clean("a\x1b[31m\u{202e}/\n\t\u{9b}2J\x7f"),
+            "a [31m /   2J "
+        );
+        assert_eq!(clean("日本語 é…"), "日本語 é…");
     }
 }

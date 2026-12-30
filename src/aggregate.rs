@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use time::{Date, OffsetDateTime};
 
-use crate::normalized::{NormalizedSession, NormalizedTurn, Status};
+use crate::normalized::{NormalizedSession, NormalizedTurn, Source, Status};
 
 /// Top-level totals across all included sessions.
 #[derive(Debug, Default, Clone)]
@@ -18,7 +18,12 @@ pub struct Summary {
     pub turns: usize,
     pub requests: u64,
     pub tool_uses: u64,
+    pub tool_failures: u64,
+    pub tool_denials: u64,
+    /// Credits charged to turns. Every breakdown splits this number.
     pub credits: f64,
+    /// Credits charged outside every turn. Not part of `credits`.
+    pub background_credits: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
     /// Total active duration across all turns, in seconds.
@@ -50,6 +55,8 @@ pub struct DayRow {
 /// A recent session entry for the reverse-chronological feed.
 #[derive(Debug, Clone)]
 pub struct RecentRow {
+    /// The session title in v2. v3 titles come from the prompt, so v3 has the
+    /// project label here.
     pub title: String,
     pub credits: f64,
     pub status: Status,
@@ -93,6 +100,17 @@ fn in_window(turn: &NormalizedTurn, since: Option<OffsetDateTime>) -> bool {
     }
 }
 
+/// Credits charged to no turn, inside the window. They count even when the
+/// session has no turn there.
+fn background_credits(session: &NormalizedSession, since: Option<OffsetDateTime>) -> f64 {
+    session
+        .background
+        .iter()
+        .filter(|c| since.is_none_or(|cutoff| c.at >= cutoff))
+        .map(|c| c.credits)
+        .sum()
+}
+
 /// The session's in-window turns.
 fn window_turns(
     session: &NormalizedSession,
@@ -130,6 +148,29 @@ fn project_label(cwd: Option<&str>) -> String {
     }
 }
 
+/// The project label for a v3 path. Unlike [`project_label`], empty parts don't
+/// count, so `/solo` is `solo` and `/a//b` is `a/b`.
+fn project_label_v3(cwd: Option<&str>) -> String {
+    let Some(cwd) = cwd else {
+        return "(unknown)".to_string();
+    };
+    let mut parts = cwd.rsplit(['/', '\\']).filter(|p| !p.is_empty());
+    match (parts.next(), parts.next()) {
+        (Some(b), Some(a)) => format!("{a}/{b}"),
+        (Some(a), None) => a.to_string(),
+        _ => cwd.to_string(),
+    }
+}
+
+/// The label of the project that a session ran in.
+fn session_project(session: &NormalizedSession) -> String {
+    let cwd = session.cwd.as_deref();
+    match session.source {
+        Source::V2 => project_label(cwd),
+        Source::V3 => project_label_v3(cwd),
+    }
+}
+
 /// Aggregate sessions into a full report.
 ///
 /// `since` optionally drops usage older than the cutoff. The window is applied
@@ -151,8 +192,10 @@ pub fn aggregate(
 
     let mut summary = Summary {
         sessions: included.len(),
+        background_credits: sessions.iter().map(|s| background_credits(s, since)).sum(),
         ..Default::default()
     };
+    let mut duration_ms = 0u64;
     let mut by_model: HashMap<String, GroupAcc> = HashMap::new();
     let mut by_project: HashMap<String, GroupAcc> = HashMap::new();
     let mut by_day: HashMap<Date, DayAcc> = HashMap::new();
@@ -170,9 +213,12 @@ pub fn aggregate(
             summary.credits += turn.credits;
             summary.requests += turn.requests.unwrap_or(0);
             summary.tool_uses += turn.tool_calls.unwrap_or(0);
+            summary.tool_failures += turn.tool_failures.unwrap_or(0);
+            summary.tool_denials += turn.tool_denials.unwrap_or(0);
             summary.input_tokens += turn.input_tokens.unwrap_or(0);
             summary.output_tokens += turn.output_tokens.unwrap_or(0);
             summary.duration_secs += turn.duration_secs.unwrap_or(0.0);
+            duration_ms = duration_ms.saturating_add(turn.duration_ms.unwrap_or(0));
 
             // Bucket credits by the day the turn ended, and track the date range.
             if let Some(day) = turn.end.map(|t| t.date()) {
@@ -191,15 +237,15 @@ pub fn aggregate(
         let model = session.model_id.as_deref().unwrap_or("(unknown)");
         for acc in [
             by_model.entry(model.to_string()).or_default(),
-            by_project
-                .entry(project_label(session.cwd.as_deref()))
-                .or_default(),
+            by_project.entry(session_project(session)).or_default(),
         ] {
             acc.credits += s_credits;
             acc.sessions += 1;
             acc.turns += s_turns;
         }
     }
+
+    summary.duration_secs += duration_ms as f64 / 1000.0;
 
     let total = summary.credits.max(f64::EPSILON);
 
@@ -266,7 +312,7 @@ fn build_recent(
     let mut rows = Vec::with_capacity(ordered.len());
     for (i, (session, when)) in ordered.iter().enumerate() {
         let credits = win_credits(session);
-        // Status: worst in-window turn status wins (Error > Cancelled > Ok).
+        // Status: worst in-window turn status wins.
         let status = window_turns(session, since).fold(Status::Ok, |acc, t| acc.worst(t.status));
 
         // Delta vs the next-older session in the feed.
@@ -279,11 +325,14 @@ fn build_recent(
             }
         });
 
-        let title = session
-            .title
-            .clone()
-            .or_else(|| session.cwd.clone())
-            .unwrap_or_else(|| session.id.clone());
+        let title = match session.source {
+            Source::V2 => session
+                .title
+                .clone()
+                .or_else(|| session.cwd.clone())
+                .unwrap_or_else(|| session.id.clone()),
+            Source::V3 => session_project(session),
+        };
 
         rows.push(RecentRow {
             title,
@@ -299,7 +348,7 @@ fn build_recent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::normalized::{parse_ts, Source};
+    use crate::normalized::{parse_ts, Charge};
 
     fn status(s: &str) -> Status {
         match s {
@@ -331,7 +380,7 @@ mod tests {
                 .iter()
                 .map(|(c, s, ts)| NormalizedTurn::new(*c, status(s), parse_ts(ts)))
                 .collect(),
-            unattributed_credits: 0.0,
+            background: Vec::new(),
         }
     }
 
@@ -526,5 +575,60 @@ mod tests {
         assert_eq!(Status::Ok.worst(Status::Cancelled), Status::Cancelled);
         assert_eq!(Status::Cancelled.worst(Status::Error), Status::Error);
         assert_eq!(Status::Ok.worst(Status::Ok), Status::Ok);
+        assert_eq!(Status::Unfinished.worst(Status::Ok), Status::Unfinished);
+        assert_eq!(
+            Status::Unfinished.worst(Status::Cancelled),
+            Status::Cancelled
+        );
+    }
+
+    #[test]
+    fn v3_project_label_ignores_empty_parts() {
+        for (path, want) in [
+            ("/a/proj-x/", "a/proj-x"),
+            ("/a//b", "a/b"),
+            (r"C:\Users\me\proj", "me/proj"),
+            ("/solo", "solo"),
+            ("/", "/"),
+        ] {
+            assert_eq!(project_label_v3(Some(path)), want);
+        }
+        assert_eq!(project_label_v3(None), "(unknown)");
+    }
+
+    #[test]
+    fn v3_recent_shows_the_project() {
+        let mut s = make_session("a", "m", "/x/y/z", &[(1.0, "", "2026-07-01T10:00:00Z")]);
+        s.source = Source::V3;
+        assert_eq!(aggregate(&[s], None, 10).recent[0].title, "y/z");
+    }
+
+    #[test]
+    fn background_credits_follow_the_window_without_a_turn() {
+        let mut s = make_session("a", "m", "/p", &[(1.0, "", "2026-07-01T10:00:00Z")]);
+        s.background = ["2026-07-01T10:00:00Z", "2026-07-03T10:00:00Z"]
+            .map(|at| Charge {
+                at: parse_ts(at).unwrap(),
+                credits: 0.5,
+            })
+            .to_vec();
+        let all = aggregate(std::slice::from_ref(&s), None, 10).summary;
+        assert_eq!((all.credits, all.background_credits), (1.0, 1.0));
+        let late = aggregate(&[s], parse_ts("2026-07-02T00:00:00Z"), 10).summary;
+        assert_eq!((late.sessions, late.background_credits), (0, 0.5));
+    }
+
+    #[test]
+    fn whole_milliseconds_add_up_in_any_order() {
+        let mut sessions: Vec<_> = [100, 200, 300, 700]
+            .map(|ms| {
+                let mut s = make_session("a", "m", "/p", &[(1.0, "", "2026-07-01T10:00:00Z")]);
+                s.turns[0].duration_ms = Some(ms);
+                s
+            })
+            .to_vec();
+        assert_eq!(aggregate(&sessions, None, 10).summary.duration_secs, 1.3);
+        sessions.reverse();
+        assert_eq!(aggregate(&sessions, None, 10).summary.duration_secs, 1.3);
     }
 }

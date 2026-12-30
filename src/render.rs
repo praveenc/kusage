@@ -6,10 +6,13 @@
 //! mini-bar column, and a reverse-chronological recent feed with status glyphs
 //! and signed deltas. Section rules separate the blocks.
 
+use std::borrow::Cow;
+
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::aggregate::{DayRow, GroupRow, RecentRow, Report};
-use crate::style::{bold, dim, paint, pct_color, Color, ColorMode, Palette};
+use crate::normalized::Source;
+use crate::style::{bold, clean, dim, paint, pct_color, Color, ColorMode, Palette};
 
 /// Total inner width of the dashboard content.
 const WIDTH: usize = 72;
@@ -29,26 +32,43 @@ const BANNER: &[&str] = &[
 ];
 
 /// Render the full report to a `String`.
-pub fn render(report: &Report, mode: ColorMode) -> String {
+pub fn render(report: &Report, store: Source, mode: ColorMode) -> String {
     let mut out = String::new();
-    render_banner(&mut out, mode);
-    render_header(&mut out, report, mode);
-    render_by_group(&mut out, "By Model", &report.by_model, mode);
-    render_by_group(&mut out, "By Project", &report.by_project, mode);
+    render_banner(&mut out, store, mode);
+    render_header(&mut out, report, store, mode);
+    render_by_group(&mut out, "By Model", &report.by_model, store, mode);
+    render_by_group(&mut out, "By Project", &report.by_project, store, mode);
     render_by_day(&mut out, &report.by_day, mode);
-    render_recent(&mut out, &report.recent, mode);
+    render_recent(&mut out, &report.recent, store, mode);
     out
+}
+
+/// What the dashboard says it shows.
+fn tagline(store: Source) -> &'static str {
+    match store {
+        Source::V2 => "Kiro CLI (v2) usage",
+        Source::V3 => "Kiro CLI (v3) usage",
+    }
+}
+
+/// A label from a session file, made safe to print. v2 output stays as it was.
+fn label_text(label: &str, store: Source) -> Cow<'_, str> {
+    match store {
+        Source::V2 => Cow::Borrowed(label),
+        Source::V3 => Cow::Owned(clean(label)),
+    }
 }
 
 /// Render the ASCII wordmark with the tagline set inline beside it, so the
 /// header costs only the three banner lines. Skipped in plain/no-color mode so
 /// piped or `--plain` output stays clean and machine-friendly.
-fn render_banner(out: &mut String, mode: ColorMode) {
+fn render_banner(out: &mut String, store: Source, mode: ColorMode) {
     if mode == ColorMode::None {
         return;
     }
     // Tagline sits to the right of the middle banner line.
-    let taglines = ["", "  Kiro CLI (v2) usage", ""];
+    let tagline = format!("  {}", tagline(store));
+    let taglines = ["", tagline.as_str(), ""];
     for (line, tag) in BANNER.iter().zip(taglines) {
         out.push_str(&paint(mode, Palette::CYAN, line));
         if !tag.is_empty() {
@@ -97,14 +117,13 @@ fn fmt_credits(c: f64) -> String {
     }
 }
 
-fn render_header(out: &mut String, report: &Report, mode: ColorMode) {
+fn render_header(out: &mut String, report: &Report, store: Source, mode: ColorMode) {
     let s = &report.summary;
 
     // In plain mode there is no banner, so print a text title that names the
-    // Kiro CLI generation (v2 today; v3 is upcoming). In color mode the banner
-    // already carries the tagline, so we skip straight to the date range.
+    // Kiro CLI generation. In color mode the banner already carries the tagline, so we skip straight to the date range.
     if mode == ColorMode::None {
-        out.push_str("kusage  Kiro CLI (v2) usage\n");
+        out.push_str(&format!("kusage  {}\n", tagline(store)));
     }
 
     if let (Some(first), Some(last)) = (s.first_day, s.last_day) {
@@ -166,7 +185,13 @@ fn render_header(out: &mut String, report: &Report, mode: ColorMode) {
     out.push('\n');
 }
 
-fn render_by_group(out: &mut String, title: &str, rows: &[GroupRow], mode: ColorMode) {
+fn render_by_group(
+    out: &mut String,
+    title: &str,
+    rows: &[GroupRow],
+    store: Source,
+    mode: ColorMode,
+) {
     section(out, title, mode);
     if rows.is_empty() {
         out.push_str(&dim(mode, "  (no data)\n\n"));
@@ -178,7 +203,7 @@ fn render_by_group(out: &mut String, title: &str, rows: &[GroupRow], mode: Color
         .fold(0.0_f64, f64::max)
         .max(f64::EPSILON);
     for (i, row) in rows.iter().enumerate() {
-        let label = fit(&row.label, 22);
+        let label = fit(&label_text(&row.label, store), 22);
         let pct = format!("{:>5.1}%", row.pct);
         let pct = paint(mode, pct_color(row.pct), &pct);
         let impact = bar(row.credits / max, BAR_WIDTH, Palette::BLUE, mode);
@@ -222,7 +247,7 @@ fn render_by_day(out: &mut String, rows: &[DayRow], mode: ColorMode) {
     out.push('\n');
 }
 
-fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
+fn render_recent(out: &mut String, rows: &[RecentRow], store: Source, mode: ColorMode) {
     section(out, "Recent Sessions", mode);
     if rows.is_empty() {
         out.push_str(&dim(mode, "  (no data)\n\n"));
@@ -231,11 +256,13 @@ fn render_recent(out: &mut String, rows: &[RecentRow], mode: ColorMode) {
     for (i, row) in rows.iter().enumerate() {
         let glyph_color = match row.status {
             crate::normalized::Status::Ok => Palette::GREEN,
-            crate::normalized::Status::Cancelled => Palette::YELLOW,
+            crate::normalized::Status::Unfinished | crate::normalized::Status::Cancelled => {
+                Palette::YELLOW
+            }
             crate::normalized::Status::Error => Palette::RED,
         };
         let glyph = paint(mode, glyph_color, &row.status.glyph().to_string());
-        let title = fit(&row.title, 38);
+        let title = fit(&label_text(&row.title, store), 38);
         let credits = format!("{:>7}", fmt_credits(row.credits));
 
         let delta = match row.delta_pct {
