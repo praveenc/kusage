@@ -1,9 +1,12 @@
 name: CI
 
+# Skipped when every changed file is documentation. docs.yml checks the two that a test reads.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "LICENSE"]
 
 permissions:
   contents: read

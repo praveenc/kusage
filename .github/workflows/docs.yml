@@ -1,0 +1,29 @@
+name: Docs
+
+# The flows compare the flags in these files with `kusage --help`. ci.yml skips changes to docs only.
+on:
+  push:
+    branches: [main]
+    paths: ["README.md", ".claude/skills/verify/FEATURES.md", ".github/workflows/docs.yml"]
+  pull_request:
+    paths: ["README.md", ".claude/skills/verify/FEATURES.md", ".github/workflows/docs.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flags:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - run: python3 .claude/skills/verify/flows.py target/release/kusage
