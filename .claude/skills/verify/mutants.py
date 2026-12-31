@@ -123,8 +123,8 @@ def main():
     bugs = [b for b in BUGS if len(sys.argv) < 3 or sys.argv[2] in b[1]]
     base = pathlib.Path(tempfile.mkdtemp(prefix="kusage-mutants."))
     stores, first = base / "stores", base / "copy0"
-    lab.write_v3(stores, lab.random_store(random.Random(4), lab.today(), v3_only=True))
-    lab.write_v2(stores, lab.random_store(random.Random(4), lab.today()))
+    for write, v3_only in ((lab.write_v3, True), (lab.write_v2, False)):
+        write(stores, max((lab.random_store(random.Random(seed), lab.today(), v3_only) for seed in range(20)), key=lambda s: sum(len(x["turns"]) for x in s)))
     copy(first)
     built = build(first)
     assert built.returncode == 0, built.stderr
