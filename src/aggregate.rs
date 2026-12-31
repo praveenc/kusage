@@ -60,8 +60,9 @@ pub struct SessionRow {
     pub id: String,
     /// `None` when there is none, or when the loader left it out.
     pub title: Option<String>,
-    pub cwd: Option<String>,
     pub project: String,
+    /// Whether `project` comes from a path, and is not a placeholder.
+    pub has_path: bool,
     pub credits: f64,
     pub turns: usize,
     pub cancelled_turns: usize,
@@ -336,8 +337,8 @@ fn session_row(session: &NormalizedSession, span: &Span) -> SessionRow {
     SessionRow {
         id: session.id.clone(),
         title: session.title.clone(),
-        cwd: session.cwd.clone(),
         project: session_project(session),
+        has_path: session.cwd.is_some(),
         credits: turns.iter().map(|t| t.credits).sum(),
         turns: turns.len(),
         cancelled_turns: count(Status::Cancelled),

@@ -81,10 +81,10 @@ struct JsonRecent {
     when: Option<String>,
 }
 
-/// v2 rows always have a title: a session without one gets its folder or id.
+/// v2 rows always have a title: a session without one gets its project, or its id.
 fn v2_title(r: &SessionRow) -> Option<String> {
-    let title = r.title.as_ref().or(r.cwd.as_ref()).unwrap_or(&r.id);
-    Some(title.clone())
+    let title = r.title.as_ref().or(r.has_path.then_some(&r.project));
+    Some(title.unwrap_or(&r.id).clone())
 }
 
 fn status_str(s: Status) -> &'static str {
@@ -150,11 +150,7 @@ pub fn to_json(report: &Report, v3: Option<&LoadStats>) -> anyhow::Result<String
             bad_lines: s.bad_lines,
         }),
     };
-    let json = serde_json::to_string_pretty(&jr)?;
-    Ok(match v3 {
-        Some(_) => escape_unsafe(&json),
-        None => json,
-    })
+    Ok(escape_unsafe(&serde_json::to_string_pretty(&jr)?))
 }
 
 /// Escape the unsafe characters that JSON allows as they are, because people
@@ -204,11 +200,16 @@ mod tests {
 
     #[test]
     fn v3_json_adds_fields_that_v2_lacks() {
-        let v2: serde_json::Value =
-            serde_json::from_str(&to_json(&report(Source::V2), None).unwrap()).unwrap();
+        let text = to_json(&report(Source::V2), None).unwrap();
+        assert!(!text.chars().any(|c| c != '\n' && is_unsafe(c)));
+        let v2: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert!(v2.get("source").is_none());
         assert!(v2["summary"].get("background_credits").is_none());
-        assert!(v2["recent"][0]["title"].is_string());
+        // The project, not the whole path.
+        assert_eq!(
+            v2["recent"][0]["title"],
+            "evil\u{1b}[31m\u{202e}/a\nb\u{9b}2J"
+        );
 
         let stats = LoadStats::default();
         let text = to_json(&report(Source::V3), Some(&stats)).unwrap();

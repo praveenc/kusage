@@ -23,9 +23,9 @@
 
 ## Decisions
 - A peer version of kusage draws the same v3 screens, so that the two can be compared on one store. This decides some details: ties round away from zero (`tenths`), `char_width` corrects `unicode-width`, v3 numbers are parsed exactly (`next_number`), and v3 sums go in folder order.
-- The v2 JSON is byte-identical to that of 0.1.0, so its sums and ties keep their old order, and its text is not cleaned. One exception: `by_day`, `first_day` and `last_day` are UTC days even when a timestamp has another offset.
+- The v2 JSON has the shape and numbers of 0.1.0, so its sums and ties keep their old order. Three things differ: `by_day`, `first_day` and `last_day` are UTC days even when a timestamp has another offset, a session without a title shows its project instead of its full path, and control characters are escaped.
 - `Summary` counts are `None` when the store doesn't record them. The screens show `n/a`, and JSON shows 0.
-- Titles load only with `--titles`, or for the v2 JSON. There, a session without a title shows its path, or its id.
+- Titles load only with `--titles`, or for the v2 JSON. There, a session without a title shows its project, or its id.
 - A v2 turn without an end time counts only when the report has no start date. It is in no day.
 - `--top` cuts the ranked tables and session lists, never the days.
 - An unknown reason for the end of a turn counts as ok, in both stores.

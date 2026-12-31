@@ -166,7 +166,8 @@ These changes can break scripts:
 - `kusage` reads the v3 store by default. Use `--store v2` for the old one.
 - `--since N` covers UTC calendar days, today and the N-1 days before. It was the last N × 24 hours. This also applies to `--json` and to `--store v2`.
 - Without flags, `kusage` shows the last 7 days on one screen. `--all` shows everything. The old dashboard and its banner are gone.
-- Titles show only with `--titles`. The v2 JSON still has them.
+- Titles show only with `--titles`. The v2 JSON still has them, but a session without a title shows its project there, not its full path.
+- The v2 JSON escapes every control character. Parsed values stay the same.
 - Days are UTC in `--store v2` too, even when Kiro wrote a time with another offset.
 - `--top 0` is refused. It used to mean 1.
 
@@ -224,7 +225,7 @@ Kiro reports cost as **credits** (each model has a rate multiplier). v3 has no t
 - No telemetry or analytics.
 - Read-only: it never writes to Kiro's session data.
 
-The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them and never prints message text. Titles can hold private text, so the screens and the v3 JSON show them only with `--titles`. The v2 JSON always has titles, and shows the full path of a session without one.
+The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them and never prints message text. Titles can hold private text, so the screens and the v3 JSON show them only with `--titles`. The v2 JSON always has titles.
 
 </details>
 

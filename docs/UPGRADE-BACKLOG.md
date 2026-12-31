@@ -62,5 +62,5 @@ Done: v3 is the default store, read by `src/loader_v3.rs` and `src/model_v3.rs`.
 - [ ] Parallel parse with rayon if the scan time matters (the write-up's Python script scans 3 GB in 1.3 s, so it probably doesn't).
 - [x] Cargo.toml:6 and main.rs:1-2 say "TUI": reworded.
 - [x] One command for every check: the `verify` skill.
-- [ ] Run `verify` in CI on Linux and macOS.
-- [ ] Decide whether the v2 JSON should drop raw control characters and full paths, as the v3 JSON does. It keeps the bytes of 0.1.0 today.
+- [x] Run `verify` in CI on Linux and macOS.
+- [x] The v2 JSON has no raw control characters and no full paths.

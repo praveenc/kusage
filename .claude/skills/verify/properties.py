@@ -3,7 +3,7 @@ import argparse, datetime as dt, hashlib, os, pathlib, random, re, shutil, sys, 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lab
-from expect import DAY, Usage, chart, comparison, credits, plural, short, table
+from expect import DAY, Usage, chart, comparison, credits, label, plural, short, table
 from lab import ALL_ROWS
 
 ap = argparse.ArgumentParser()
@@ -45,6 +45,8 @@ def check_json(r, u, v3, who):
     equal([(d["date"], d["credits"]) for d in r["by_day"]], [(str(d), u.days[d]) for d in reversed(ends)], f"{who} by_day")
     equal([d["sessions"] for d in r["by_day"]], [sum(any(t["end"].date() == d for t in kept) for _, kept in u.sessions) for d in reversed(ends)], f"{who} by_day sessions")
     rows = u.recent()
+    if v3 and who != "twin":
+        assert all(x["title"] is None for x in r["recent"]), f"{who}: a title without --titles"
     equal([(x["credits"], x["status"], dt.datetime.fromisoformat(x["when"])) for x in r["recent"]], [row[:3] for row in rows], f"{who} recent")
     for x, older in zip(r["recent"], [row[0] for row in rows[1:]] + [None]):
         want = None if older is None else (x["credits"] - older) / older * 100
@@ -115,9 +117,9 @@ def safe(binary_args, root, v3):
         equal(r.returncode, 0, f"exit code of {args}: {r.stderr}")
         out = r.stdout + r.stderr.replace(str(root), "")
         assert lab.SECRET not in out, f"{args} prints private text"
-        if v3 or "--json" not in args:  # The v2 JSON keeps the 0.1.0 shape: raw text, titles, and the path when there is no title.
-            assert lab.HOME not in out, f"{args} prints a full path"
-            assert not lab.CONTROL.search(out), f"{args} prints a control character"
+        assert lab.HOME not in out, f"{args} prints a full path"
+        assert not lab.CONTROL.search(out), f"{args} prints a control character"
+        if v3 or "--json" not in args:  # The v2 JSON has always had titles.
             assert "--titles" in args or lab.TITLE not in out, f"{args} prints a title"
 
 
@@ -167,7 +169,9 @@ def check(seed):
         twin = lab.write_v3(f"{tmp}/twin", store)
         a, b = lab.report(BIN, root, *pick, "--titles", *ALL_ROWS), lab.report(BIN, twin, "--titles", *ALL_ROWS)
         check_json(b, Usage(store), True, "twin")
-        equal([x["title"] for x in b["recent"]], [x["title"] for x in a["recent"]], "titles of the twins")
+        order = [next(s for s in store if s["id"] == row[4]) for row in Usage(store).recent()]
+        equal([x["title"] for x in b["recent"]], [s["title"] for s in order], "v3 titles")
+        equal([x["title"] for x in a["recent"]], [s["title"] or (label(s["path"]) if s["path"] else s["id"]) for s in order], "v2 titles")
         for args in ([], ["--all"], ["--since", "90"]):
             a, b = (re.sub(r"(Background|Failed|Denied) +\S+", r"\1", lab.run(BIN, r, *p, *args).stdout) for r, p in ((root, pick), (twin, [])))
             equal(a, b, f"screens of the twins with {args}")

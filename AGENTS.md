@@ -22,7 +22,7 @@ Skills in `.claude/skills/` do the repeated work: `verify` (every check), `scree
 ## Code rules
 - Keep `aggregate.rs`, `trend.rs`, `window.rs` and `render.rs` in `src/` pure. Put format-specific parsing in the loader and model modules.
 - Parse leniently: unknown fields and event types must not fail a session. Count skipped files and lines.
-- The JSON is a contract: only add fields. The v2 JSON keeps the bytes of 0.1.0.
+- The JSON is a contract: only add fields. The v2 JSON keeps the shape and numbers of 0.1.0.
 - Color is never the only signal. A new drawing character needs an entry in `to_ascii`. No line is wider than the terminal, from 40 columns up.
 - A peer version of kusage draws the same v3 screens byte for byte. With `KUSAGE_PEER` set to its path, `verify` compares the two.
 - One issue per PR.
@@ -39,8 +39,8 @@ Skills in `.claude/skills/` do the repeated work: `verify` (every check), `scree
 
 ## Privacy
 Kiro session traces contain customer data.
-- kusage outputs metrics only: never message text, tool args, tool output, or workspace paths beyond the project label. Titles only with `--titles`. The one exception is the v2 JSON, which has always had titles, and the path for a session without one.
-- Pass all text from session files through `style::clean` (or `fit`) before it goes to the terminal, stderr included.
+- kusage outputs metrics only: never message text, tool args, tool output, or workspace paths beyond the project label. Titles only with `--titles`. The one exception is the v2 JSON, which has always had titles.
+- Pass all text from session files through `style::clean` (or `fit`) before it goes to the terminal, stderr included. JSON goes through `escape_unsafe`.
 - To inspect a real store, read its structure only, with jq. Do not open trace files directly:
   `jq -c '[paths(scalars) as $p | "\($p|map(tostring)|join(".")):\(getpath($p)|type)"]' <file>`
 - Tests, docs and images use invented names and numbers.

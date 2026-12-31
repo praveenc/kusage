@@ -69,7 +69,7 @@ def random_store(rng, day, v3_only=False):
         turns.sort(key=lambda t: t["end"])
         if v3_only and turns and rng.random() < 0.3:
             turns[-1]["stop"] = None
-        out.append(session(n, turns, rng.choice(paths), rng.choice(models), rng.choice(agents), rng.choice([f"{TITLE} one", f"{TITLE} 日本語のタイトル"])))
+        out.append(session(n, turns, rng.choice(paths), rng.choice(models), rng.choice(agents), rng.choice([f"{TITLE} one", f"{TITLE} 日本語のタイトル", None])))
     return out
 
 
