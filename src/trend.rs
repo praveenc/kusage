@@ -78,7 +78,7 @@ impl Daily {
         let credits: f64 = before.iter().map(|t| t.credits).sum();
         let turns: u64 = before.iter().map(|t| t.turns).sum();
         let middle = median(before.iter().map(|t| t.credits).collect())?;
-        (turns > 0 && middle > 0.0).then(|| Typical {
+        (turns > 0 && middle > 0.0).then_some(Typical {
             credits: middle,
             per_turn: credits / turns as f64,
             windows: before.len(),
