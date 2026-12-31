@@ -1,6 +1,6 @@
 # kusage v3 upgrade — backlog
 
-> Draft 2026-12-16, **revised 2026-12-19** after the kiro-cli 3.12.0 store write-up, which mapped the on-disk layout and event names. Based on `kusage/CONTEXT.md` (code map at a49f576) and `kusage/KIRO-V3-STORAGE.md`. Ordered by dependency. Items marked ⚡ are independent and can go to parallel subagents.
+> Draft 2026-12-16, **revised 2026-12-19** after the kiro-cli 3.12.0 store write-up, which mapped the on-disk layout and event names. Based on [CONTEXT.md](CONTEXT.md) and [KIRO-V3-STORAGE.md](KIRO-V3-STORAGE.md). Line refs are at a49f576, the code before this work. Ordered by dependency. Items marked ⚡ are independent.
 
 ## P0 — Unblock (narrowed: layout and event names are now known)
 - [x] **Pin the jsonl envelope** (2026-12-19, kiro-cli 3.13.0): `{id, timestamp, payload{type,…}}`, ISO-8601 UTC ms. Fixtures `plain-turn`, `unfinished-turn` and `empty-session` are in `tests/fixtures/v3/`. Details are in KIRO-V3-STORAGE.md "Envelope and event schema".
@@ -48,19 +48,19 @@ Done: v3 is the default store, read by `src/loader_v3.rs` and `src/model_v3.rs`.
 - [ ] **New: By Agent section (done) and `--agent <name>` filter.** The agent comes from `agentMode`, with per-tool `_meta.kiro.agentMode` for `/agent` switches. Show work an agent did as a sub-agent (`subAgentName`) as "delegated turns" with no separate credit figure, because the cost stays on the parent turn.
 - [ ] Optional v3-only metrics (`--detail`, or the JSON output only): tool failure rate, MCP calls by server, skill loads, approval wait time (row timestamps from `pending_interaction` to `interaction_resolved`), and effort level. Note that `elapsedTime` includes waits.
 - [x] (labels are gone) Replace the "Kiro CLI (v2) usage" labels (render.rs:49,106) with the detected stores and versions.
-- [ ] JSON: add `schema_version`, `data_dirs`, `skipped`, `sources`, and `kiro_schema_versions` (seen in `session.json.schemaVersion`). Treat it as a breaking change to `output.rs:11-57` and bump the kusage minor version.
+- [ ] JSON: add `schema_version`, `data_dirs` and the store. (`source` with `kiro_schema_versions` and the skipped counts is done for v3.) Treat it as a breaking change to `output.rs:11-57` and bump the kusage minor version.
 - [ ] `--verbose`: print skip reasons, which today are discarded at loader.rs:61.
 - [x] Update the empty-state hint (main.rs:62-69) to mention the v3 path, KIRO_HOME, and that **cloud sessions aren't on disk**.
 - [x] Tokens row (gone): v3 never has tokens, so hide the row instead of showing "n/a" (render.rs:155-162). Consider a context-% stat instead.
 - [x] README: update lines 10, 154, 206-226, and the flags table at 106-113. Add a privacy note: kusage reads traces that contain customer data but outputs only metrics.
 
 ## P5 — Housekeeping and nice-to-haves
-- [ ] ⚡ Fix the MSRV: set Cargo.toml:5 and the README.md:13 badge to 1.88 (needed by the locked `time` 0.3.53), or pin older deps.
+- [x] ⚡ Fix the MSRV: set Cargo.toml:5 and the README.md:13 badge to 1.88 (needed by the locked `time` 0.3.53), or pin older deps.
 - [x] ⚡ Add tests for loader, output and style (none exist).
 - [ ] Per-model credit multiplier display (v2 `rate_multiplier` is parsed but unused; v3 has it only via ACP).
 - [ ] Optional ACP account mode: spawn `kiro-cli acp --agent-engine v3 --auth-method cli`, call `_kiro/account/getUsage`, and exit. It needs a signed-in Kiro and starts the user's MCP servers, so keep it opt-in.
 - [ ] Parallel parse with rayon if the scan time matters (the write-up's Python script scans 3 GB in 1.3 s, so it probably doesn't).
-- [ ] Cargo.toml:6 and main.rs:1-2 say "TUI": either make it a real TUI or reword.
-
-## Suggested subagent split once P0 lands
-1. P1 refactor (one agent, sequential, then review). 2. ⚡ P2 loader + fixture tests. 3. ⚡ P4 By Agent + output + README + MSRV. 4. A reviewer agent that hasn't seen the work runs `cargo test && cargo clippy --all-targets` and diffs the JSON output on v2 fixtures before and after the change.
+- [x] Cargo.toml:6 and main.rs:1-2 say "TUI": reworded.
+- [x] One command for every check: the `verify` skill.
+- [ ] Run `verify` in CI on Linux and macOS.
+- [ ] Decide whether the v2 JSON should drop raw control characters and full paths, as the v3 JSON does. It keeps the bytes of 0.1.0 today.

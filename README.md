@@ -69,40 +69,20 @@ kusage
 
 That shows the last 7 days, compared with your typical week. Here it is with invented data:
 
-```text
-kusage  last 7 days so far                                 Dec 25 – 31, 2026 UTC
-────────────────────────────────────────────────────────────────────────────────
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.png">
+  <img src="docs/assets/overview-light.png" width="760" alt="The default kusage screen: 118 credits in 71 turns over the last 7 days, 52% above a typical week. Below that, a bar chart of credits per day, tables by project, agent and model, and the three biggest sessions, one unfinished, one failed and one cancelled.">
+</picture>
 
-219 credits                   56 turns                 3.9 credits per turn
-close to your typical week    8.0 a day                usually 3.8
+<details>
+<summary><strong>Everything, with <code>kusage --all</code></strong></summary>
 
-Credits per day   peak 103 on Dec 20
-   200 │
-       │
-       │      █       ▁ ▁             ▂     █
-     0 │▇ ▃ ▄ █ · ▆ ▆ █ █ ▅ · · █ ▅ ▇ █ ▆ · █ ▁ ▁ ▄ ▇ ▇ █ ▂ ▄ ▅ ▆ ▃
-        Dec 2         Dec 9         Dec 16        Dec 23        Dec 30
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/all-dark.png">
+  <img src="docs/assets/all-light.png" width="760" alt="The kusage --all screen: totals, a bar chart of credits per week, tables by project, agent and model, the biggest and the most recent sessions, and every day with its credits and sessions.">
+</picture>
 
-By project                                   credits  share
-  acme/search                                    191   87%  █████████████████▌
-  acme/infra                                      15    7%  █▌
-  acme/checkout                                   13    6%  █
-
-By agent
-  reviewer                                       191   87%  █████████████████▌
-  builder                                         28   13%  ██▌
-
-By model
-  claude-sonnet-4                                219  100%  ████████████████████
-
-Biggest sessions                             credits  last active
-  acme/search                                     47  Dec 26  11 turns
-  acme/search                                     39  Dec 30  11 turns
-  acme/search                                     34  Dec 29  7 turns
-
-All time: 2,018 credits in 61 sessions since Nov 2, 2026
-More:  --day 2026-12-26  --since 30  --all  --help
-```
+</details>
 
 ## Everyday usage
 
@@ -187,6 +167,7 @@ These changes can break scripts:
 - `--since N` covers UTC calendar days, today and the N-1 days before. It was the last N × 24 hours. This also applies to `--json` and to `--store v2`.
 - Without flags, `kusage` shows the last 7 days on one screen. `--all` shows everything. The old dashboard and its banner are gone.
 - Titles show only with `--titles`. The v2 JSON still has them.
+- Days are UTC in `--store v2` too, even when Kiro wrote a time with another offset.
 - `--top 0` is refused. It used to mean 1.
 
 The JSON for `--store v2` has the same shape as before.
@@ -196,11 +177,11 @@ The JSON for `--store v2` has the same shape as before.
 Issues and pull requests are welcome. To work on `kusage`:
 
 ```bash
-cargo build            # build
-cargo test             # run the test suite
-cargo clippy           # lint
-cargo fmt              # format
+cargo build && cargo test                  # while you work
+python3 .claude/skills/verify/verify.py    # before a pull request: every check, about 20 seconds
 ```
+
+`verify` needs Python 3.11 or later, on Linux or macOS. It runs the format check, clippy, the tests and a release build, then tries every feature on invented v3 and v2 stores. If you use Kiro, it also recounts your own store and prints only counts and totals. [AGENTS.md](AGENTS.md) has the rules for the code.
 
 ---
 
@@ -243,7 +224,7 @@ Kiro reports cost as **credits** (each model has a rate multiplier). v3 has no t
 - No telemetry or analytics.
 - Read-only: it never writes to Kiro's session data.
 
-The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them and never prints message text. Titles can hold private text, so the screens and the v3 JSON show them only with `--titles`.
+The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them and never prints message text. Titles can hold private text, so the screens and the v3 JSON show them only with `--titles`. The v2 JSON always has titles, and shows the full path of a session without one.
 
 </details>
 

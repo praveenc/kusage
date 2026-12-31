@@ -1,4 +1,4 @@
-# Kiro CLI v2 → v3: where usage data lives (for the kusage upgrade)
+# Kiro CLI v2 → v3: where usage data lives
 
 > Compiled 2026-12-16 and **revised 2026-12-19** with a write-up the user shared that maps the v3 store **as observed on kiro-cli 3.12.0** (screenshot in chat). Other sources: kiro.dev changelog and docs, community parsers (codeburn, kiro-cli-history), and the author's **local-llm-ui** repo @ 4ca4225. Line refs into local-llm-ui were each checked against the source.
 > **P0 pass 2026-12-19:** checked against the author's own store on **kiro-cli 3.13.0**, structure only, via jq. It is a small sample: 3 v3 sessions (1 empty, 2 single-turn, both created by local-llm-ui over ACP on `qwen3-coder-next`) and no v2 sessions. Redacted fixtures are in `tests/fixtures/v3/`.
@@ -10,7 +10,7 @@
 > - whether `usage_summary` `usage` can be null
 > - how a v2 session resumed in v3 links to its copy (this machine has no v2 sessions; `session-relationships/` is a candidate)
 > - `usage_summary.status` values other than `success`
-> - whether `creditSplit` is session-cumulative across several turns (only seen within one turn)
+> - whether `creditSplit` is session-cumulative across several turns (only seen within one turn; kusage reads it as cumulative)
 > - `effortLevel` (absent with qwen3-coder-next)
 
 ## Timeline [CONFIRMED, kiro.dev/changelog/cli]
@@ -33,7 +33,7 @@
         snapshots/               # checkpoints for rewind
         publish.cursor           # sync position (byte offset)
         tool-outputs/            # [DOCS-LLU]
-    cli/<uuid>.json, .jsonl      # the V2 store, kept separate from V3, which is what kusage reads today
+    cli/<uuid>.json, .jsonl      # the V2 store, kept separate from V3, which kusage reads with `--store v2`
     cli/sess_<id>.history        # [OBSERVED-3.13] V3 also writes plain-text prompt history here; the v2 `.json` filter already skips it
   session-index/<hash>.jsonl     # [OBSERVED-3.13] append-only op log, one file per bucket: {op: "add"|"remove", sessionPath, at: epoch ms}
   session-leases/sess_<id>.lease # [OBSERVED-3.13] JSON {v:1, pid, parentPid, instanceId, hostId, acquiredAt, token, clientName}
@@ -54,7 +54,7 @@
 | Field | Example / notes |
 |---|---|
 | `id` | `sess_98994abc-…` (= folder name) |
-| `agentMode` | `fs-tam`: the agent that **started** the session. The fastest way to select one agent's sessions |
+| `agentMode` | `reviewer`: the agent that **started** the session. The fastest way to select one agent's sessions |
 | `modelId` | `claude-opus-4.8` (session level; no per-turn model) |
 | `effortLevel` | `high` (absent on 3.13 with `qwen3-coder-next`: optional) |
 | `workspacePaths` | `[launch dir]` (local-llm-ui falls back to `rootPaths[0]`); 3.13 writes both |
@@ -119,7 +119,7 @@
 
 ## Sub-agents: no double counting, but attribution needs care [OBSERVED-3.12]
 - The child's trace goes to `sub-executions/<subSessionId>.jsonl` (its own `agentMode`, `assistant`, `tool_call`, `tool_result`, `steering_inclusion`) and has **no `usage_summary`**.
-- The parent's `usage_summary` covers **the whole turn, child included**. In the example, a vibe→fs-tam delegation cost 2.45 credits and took 14.6 s, all on the parent.
+- The parent's `usage_summary` covers **the whole turn, child included**. In the example, a vibe→reviewer delegation cost 2.45 credits and took 14.6 s, all on the parent.
 - So: sum credits from the parent `messages.jsonl` only. Per-agent reports must also count work an agent did as a sub-agent, by searching parent traces for `sub_agent_start.subAgentName`. That work has no separate credit figure.
 - This replaces the old open question about subagent double counting. (v2 `session_created_reason:"subagent"` semantics are still unknown.)
 
@@ -136,7 +136,7 @@
 `/usage` and a status-line "Session credits" segment (3.1+). There is no `kiro-cli usage` subcommand and no JSON usage export. V3 `/chat save` writes a zip. Enterprise OpenTelemetry reports daily aggregates only.
 
 ## Field mapping: kusage concept → v2 → v3 disk
-| kusage concept | v2 sidecar (today) | v3 disk |
+| kusage concept | v2 sidecar | v3 disk |
 |---|---|---|
 | session id | `session_id` (uuid) | `session.json.id` (`sess_<uuid>`) |
 | project / cwd | `cwd` | `workspacePaths[0]` |
@@ -148,14 +148,14 @@
 | turn end time | `end_timestamp` (RFC3339) | envelope `timestamp` on the `turn_end` row, ISO-8601 UTC ms [OBSERVED-3.13] |
 | status | `end_reason` | `turn_end.stopReason`: `end_turn` [OBSERVED-3.13]; others from ACP types [UNVERIFIED on disk]; no `turn_end` = running or abandoned |
 | duration | `turn_duration{secs,nanos}` | `usage_summary.elapsedTime` ms (includes approval waits) |
-| request count | `total_request_count` | n/a |
+| request count | `total_request_count` | length of `usage_summary.requestIds` |
 | tool uses | `builtin_tool_uses` (built-in only) | count of `tool_call` rows (MCP via `_meta.kiro.serverName`) |
 | tool failures (new) | n/a | `tool_result.success:false`, `status:"denied"` |
 | context % | `context_usage_percentage` | `session_metadata` `contextUsage.usagePercentage` [OBSERVED-3.13] |
 | tokens | fields exist, always 0 | n/a |
 | effort (new) | n/a | `effortLevel` |
 
-## Gotchas for the upgrade
+## Gotchas
 - **Double counting after migration [CONFIRMED]:** resuming a v2 session in v3 makes a v3 copy and leaves the original in `sessions/cli/`. Both stores sit under the same `~/.kiro/sessions/`, so an "all stores" scan will see both. The link field is unknown.
 - Don't open `sub-executions/*.jsonl` for credits; they have none. Open them only for per-agent tool stats.
 - Skip `snapshots/`, `publish.cursor`, `session-index/` and `workspace-roots/`. `sessions/cli/` is the v2 store, which only the v2 loader should read.

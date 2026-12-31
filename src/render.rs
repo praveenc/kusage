@@ -1,6 +1,7 @@
 //! Prints a report on a terminal: a one-screen overview, or everything.
 //!
-//! The screens match those of a peer version of kusage byte for byte.
+//! A peer version of kusage draws the same v3 screens byte for byte. `verify` can
+//! compare the two.
 
 use std::fmt::Write;
 
