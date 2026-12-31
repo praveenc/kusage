@@ -1,25 +1,30 @@
 //! Version-neutral session model.
 //!
-//! Each store loader (v2 sidecar today, v3 trace next) converts its own format
+//! Each store loader (v2 sidecar, v3 trace) converts its own format
 //! into these types, and `aggregate` reads only these. Timestamps are parsed
 //! once, at load.
-// Some fields are only filled by the v3 loader (P2) and read by later reports.
+// Some fields are kept for later reports.
 #![allow(dead_code)]
 
 use time::OffsetDateTime;
 
 /// Which Kiro store a session came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Source {
+    /// `sessions/cli`, written by Kiro CLI v2.
     V2,
+    /// `sessions/<workspace hash>`, written by Kiro CLI v3.
     V3,
 }
 
-/// Status of a turn or session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Status of a turn or session, from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
     /// Turn completed normally.
     Ok,
+    /// Turn has no end yet (v3 only): it is running, or Kiro stopped in the
+    /// middle of it.
+    Unfinished,
     /// Turn was cancelled or interrupted.
     Cancelled,
     /// Turn errored, was refused or truncated, or a tool use was rejected.
@@ -32,27 +37,14 @@ impl Status {
     pub fn from_v3_stop_reason(reason: Option<&str>) -> Status {
         match reason {
             Some("cancelled") => Status::Cancelled,
-            Some("refusal" | "max_tokens" | "max_turn_requests") => Status::Error,
+            Some("error" | "refusal" | "max_tokens" | "max_turn_requests") => Status::Error,
             _ => Status::Ok,
         }
     }
 
-    /// The worse of two statuses (Error > Cancelled > Ok).
+    /// The worse of two statuses (Error > Cancelled > Unfinished > Ok).
     pub fn worst(self, other: Status) -> Status {
-        match (self, other) {
-            (Status::Error, _) | (_, Status::Error) => Status::Error,
-            (Status::Cancelled, _) | (_, Status::Cancelled) => Status::Cancelled,
-            _ => Status::Ok,
-        }
-    }
-
-    /// A compact glyph for the recent feed (✓ / ~ / ✗).
-    pub fn glyph(&self) -> char {
-        match self {
-            Status::Ok => '✓',
-            Status::Cancelled => '~',
-            Status::Error => '✗',
-        }
+        self.max(other)
     }
 }
 
@@ -69,9 +61,35 @@ pub struct NormalizedSession {
     pub created: Option<OffsetDateTime>,
     pub updated: Option<OffsetDateTime>,
     pub turns: Vec<NormalizedTurn>,
-    /// Credits charged to the session but to no turn (v3 `creditSplit` minus
-    /// the `usage_summary` sum). Always 0 for v2.
-    pub unattributed_credits: f64,
+    /// Credits charged to the session but to no turn (growth of the v3
+    /// `creditSplit.auxiliary`). Always empty for v2.
+    pub background: Vec<Charge>,
+}
+
+impl NormalizedSession {
+    /// A session with only its turns.
+    pub fn new(id: &str, source: Source, turns: Vec<NormalizedTurn>) -> Self {
+        NormalizedSession {
+            id: id.to_string(),
+            source,
+            cwd: None,
+            title: None,
+            model_id: None,
+            agent: None,
+            effort: None,
+            created: None,
+            updated: None,
+            turns,
+            background: Vec::new(),
+        }
+    }
+}
+
+/// Credits charged at one moment, outside every turn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Charge {
+    pub at: OffsetDateTime,
+    pub credits: f64,
 }
 
 /// One user turn: a prompt and the agent work it drove.
@@ -82,10 +100,14 @@ pub struct NormalizedTurn {
     pub end: Option<OffsetDateTime>,
     pub credits: f64,
     pub status: Status,
+    /// v2 duration, which has nanoseconds.
     pub duration_secs: Option<f64>,
+    /// v3 duration. Whole numbers add up to the same total in any order.
+    pub duration_ms: Option<u64>,
     pub requests: Option<u64>,
     pub tool_calls: Option<u64>,
     pub tool_failures: Option<u64>,
+    pub tool_denials: Option<u64>,
     pub mcp_calls: Option<u64>,
     pub sub_agents: Vec<String>,
     pub context_pct: Option<f64>,
@@ -102,9 +124,11 @@ impl NormalizedTurn {
             credits,
             status,
             duration_secs: None,
+            duration_ms: None,
             requests: None,
             tool_calls: None,
             tool_failures: None,
+            tool_denials: None,
             mcp_calls: None,
             sub_agents: Vec::new(),
             context_pct: None,
@@ -130,7 +154,7 @@ mod tests {
             Status::from_v3_stop_reason(Some("cancelled")),
             Status::Cancelled
         );
-        for r in ["refusal", "max_tokens", "max_turn_requests"] {
+        for r in ["error", "refusal", "max_tokens", "max_turn_requests"] {
             assert_eq!(Status::from_v3_stop_reason(Some(r)), Status::Error);
         }
         assert_eq!(Status::from_v3_stop_reason(Some("new_reason")), Status::Ok);

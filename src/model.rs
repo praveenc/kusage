@@ -213,7 +213,7 @@ impl From<Session> for NormalizedSession {
             created: s.created_at.as_deref().and_then(parse_ts),
             updated: s.updated_at.as_deref().and_then(parse_ts),
             turns: s.turns().iter().map(NormalizedTurn::from).collect(),
-            unattributed_credits: 0.0,
+            background: Vec::new(),
             id: s.session_id,
             cwd: s.cwd,
             title: s.title,
@@ -331,7 +331,7 @@ mod tests {
         assert_eq!(n.agent.as_deref(), Some("kiro_default"));
         assert_eq!(n.title.as_deref(), Some("build a thing"));
         assert_eq!(n.updated, parse_ts("2026-07-01T10:30:00Z"));
-        assert_eq!(n.unattributed_credits, 0.0);
+        assert!(n.background.is_empty());
         assert_eq!(n.turns.len(), 2);
 
         let t = &n.turns[0];
