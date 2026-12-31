@@ -34,7 +34,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 Then install `kusage`:
 
 ```bash
-# From crates.io (once published)
+# From crates.io
 cargo install kusage
 
 # Or from source
