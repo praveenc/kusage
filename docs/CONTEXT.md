@@ -4,7 +4,7 @@
 > Line refs are `file:line` at that commit. If `git log -1` shows a newer HEAD, re-verify refs before editing (`git diff a49f576 -- <file>`).
 > Companion docs: `kusage/KIRO-V3-STORAGE.md` (what changed in Kiro v3 on disk), `kusage/UPGRADE-BACKLOG.md` (prioritized work).
 
-> Update 2026-12-30: line refs below predate `src/normalized.rs` (#5) and the v3 reader. See "v3 reader" for what was added.
+> Update 2026-12-31: "Current code" below is up to date. The sections after it describe a49f576, before `src/normalized.rs` (#5), the v3 reader and the new screens. Use them only for the v2 format and for history.
 
 ## What it is
 Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one-shot ANSI usage dashboard (or JSON). Not a real TUI despite Cargo.toml:6 / main.rs:1-2 saying so. 1,744 lines total, no unsafe, no network.
@@ -22,18 +22,30 @@ Rust CLI that reads **Kiro CLI v2** local session sidecar files and prints a one
 | src/style.rs | 102 | `ColorMode` 13-20 + `detect` 26-35 (NO_COLOR, TTY, COLORTERM); `Palette` 57-63; paint/bold/dim/pct_color 66-102 |
 | README.md | 255 | features 7,24-26; v2-only note 10; MSRV badge 13; flags table 106-113; data path 206-219; tokens note 224-226 |
 
-## v3 reader (`--store v3`)
+## Current code
+Flow: `main.rs` parses the flags → `loader_v3.rs` (default) or `loader.rs` (`--store v2`) → `aggregate.rs` and `trend.rs` → `render.rs` or `output.rs`.
+
 | File | Role |
 |---|---|
-| src/loader_v3.rs | `sessions_dir`, `load_sessions`: walks `sessions/<hash>/sess_*/`, never follows symlinks, skips `cli/`. `LoadStats` says what was left out |
+| src/main.rs | flags, which days to cover, which screen, the empty message, notes on stderr |
+| src/loader.rs | the sessions folder, `Loaded`/`LoadStats`, and the v2 store |
+| src/loader_v3.rs | walks `sessions/<hash>/sess_*/`, never follows symlinks, skips `cli/` |
+| src/model.rs | v2 file format and its adapter |
 | src/model_v3.rs | `parse_header`, `parse_trace`: pure. `Slot`/`Fill` read JSON leniently, up to the first mistake in a line. `Assembly` turns events into turns: `read_split` (estimates, background credits), `settle` (real credits replace estimates) |
-| src/normalized.rs | shared types; v3 fills `background`, `duration_ms`, `tool_denials` and `Status::Unfinished` |
+| src/normalized.rs | session types that both stores fill |
+| src/window.rs | `--since` and `--day` values, UTC days |
+| src/aggregate.rs | totals, rankings and session rows inside a `Span` |
+| src/trend.rs | credits per day, the chart's bars, what is typical |
+| src/style.rs | terminal detection, colors, widths, `clean`, ASCII |
+| src/render.rs | `overview` and `full` |
+| src/output.rs | JSON |
 
-- The rules match those of a peer version of kusage, so that the two programs can be compared on the same store.
-- v3 titles are never loaded; Recent shows the project label. `style::clean` (dashboard) and `escape_unsafe` (JSON) keep control characters from the terminal. v2 output is unchanged.
-- `--since` applies to background credits too, even for a session with no turn in the window.
+- The v3 rules and screens match those of a peer version of kusage, so that the two programs can be compared on the same store. This decides some details: ties round away from zero (`tenths`), `char_width` corrects `unicode-width`, v3 numbers are parsed exactly (`next_number`), and v3 sums go in folder order.
+- The v2 JSON is byte-identical to that of 0.1.0, so its sums and ties keep their old order.
+- `Summary` counts are `None` when the store doesn't record them. The screens show `n/a`, and JSON shows 0.
+- Titles load only with `--titles`, or for the v2 JSON.
 
-## CLI surface (main.rs:23-41, clap derive, no subcommands)
+## At a49f576: CLI surface (main.rs:23-41, clap derive, no subcommands)
 - `--since <DAYS>` (26-28) → cutoff `now_utc − N×24h` (49-53); rolling window, not calendar days; negatives unvalidated.
 - `--top <N>` default 10 (30-32), clamped `.max(1)` at 55; truncates By Model / By Project / Recent, **not** By Day.
 - `--json` (34-36) → `output::to_json`, early return 57-60 (no empty-state hint, no skipped count, no data dir).

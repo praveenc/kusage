@@ -4,16 +4,14 @@
 
 **See how much you're using Kiro CLI, right from your terminal.**
 
-A local, fast Rust CLI that turns [Kiro CLI](https://kiro.dev)'s session data into a compact, professional usage dashboard: sessions, turns, requests, tool uses, and credits, broken down by model, project, and day.
+A local, fast Rust CLI that turns [Kiro CLI](https://kiro.dev)'s session data into one screen: what your sessions cost in credits, compared with a typical week, and on which projects, agents and models.
 
 > [!NOTE]
-> `kusage` reads the **Kiro CLI v2** store by default. Add `--store v3` to read the **Kiro CLI v3** store. It shows one store at a time.
+> `kusage` reads the **Kiro CLI v3** store. Add `--store v2` to read the **Kiro CLI v2** store. It shows one store at a time.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](https://www.rust-lang.org)
 [![Local only](https://img.shields.io/badge/network-none-brightgreen.svg)](#privacy)
-
-<img src="docs/assets/kusage-dashboard.png" alt="kusage dashboard showing summary, by-model, by-project, by-day, and recent sessions" width="600">
 
 </div>
 
@@ -21,7 +19,7 @@ A local, fast Rust CLI that turns [Kiro CLI](https://kiro.dev)'s session data in
 
 ## Why kusage
 
-Kiro CLI tracks your usage locally, but there's no easy way to *see* it. `kusage` reads that local data and shows it as a calm, information-dense dashboard, so you can answer questions like: how many credits did I burn this week, which model and project drove most of my usage, and did my recent sessions succeed?
+Kiro CLI tracks your usage locally, but there's no easy way to *see* it. `kusage` reads that local data and shows it on one screen, so you can answer questions like: how many credits did I burn this week, which model and project drove most of my usage, and did my recent sessions succeed?
 
 Everything runs **locally**: no network calls, no telemetry, no writing back to Kiro's data.
 
@@ -69,56 +67,72 @@ Just run it:
 kusage
 ```
 
-That prints the full dashboard for all of your Kiro CLI history. From there, narrow it down.
+That shows the last 7 days, compared with your typical week. Here it is with invented data:
+
+```text
+kusage  last 7 days so far                                 Dec 25 – 31, 2026 UTC
+────────────────────────────────────────────────────────────────────────────────
+
+219 credits                   56 turns                 3.9 credits per turn
+close to your typical week    8.0 a day                usually 3.8
+
+Credits per day   peak 103 on Dec 20
+   200 │
+       │
+       │      █       ▁ ▁             ▂     █
+     0 │▇ ▃ ▄ █ · ▆ ▆ █ █ ▅ · · █ ▅ ▇ █ ▆ · █ ▁ ▁ ▄ ▇ ▇ █ ▂ ▄ ▅ ▆ ▃
+        Dec 2         Dec 9         Dec 16        Dec 23        Dec 30
+
+By project                                   credits  share
+  acme/search                                    191   87%  █████████████████▌
+  acme/infra                                      15    7%  █▌
+  acme/checkout                                   13    6%  █
+
+By agent
+  reviewer                                       191   87%  █████████████████▌
+  builder                                         28   13%  ██▌
+
+By model
+  claude-sonnet-4                                219  100%  ████████████████████
+
+Biggest sessions                             credits  last active
+  acme/search                                     47  Dec 26  11 turns
+  acme/search                                     39  Dec 30  11 turns
+  acme/search                                     34  Dec 29  7 turns
+
+All time: 2,018 credits in 61 sessions since Nov 2, 2026
+More:  --day 2026-12-26  --since 30  --all  --help
+```
 
 ## Everyday usage
 
 `kusage` is a single command with a few flags. Combine them freely.
 
-**Focus on a time window.** Only look at the last N days:
-
 ```bash
-kusage --since 7         # this week
-kusage --since 30        # this month
+kusage --since 30        # the last 30 days, counting today
+kusage --since 2026-12-01
+kusage --day yesterday   # what one day was spent on
+kusage --all             # every table and every day, for all time
+kusage --all --since 30 --top 5
+kusage --store v2        # the sessions of Kiro CLI v2
 ```
-
-**Trim the tables.** Show only the top rows in each ranked section (By Model, By Project, Recent):
-
-```bash
-kusage --top 5           # top 5 rows per section
-kusage --since 30 --top 8
-```
-
-**Kiro CLI v3.** Read the v3 sessions instead of the v2 ones:
-
-```bash
-kusage --store v3
-kusage --store v3 --since 7
-```
-
-**Plain text.** Drop colors and the banner (useful for logs, notes, or copy-paste):
-
-```bash
-kusage --plain
-```
-
-Colors and the banner are also disabled automatically when output isn't a terminal (piped to a file or another command) or when `NO_COLOR` is set, so you never get escape codes where you don't want them.
 
 ### All options
 
-```
-kusage [OPTIONS]
-```
-
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--store <v2\|v3>` | Which Kiro CLI session store to read | `v2` |
-| `--since <DAYS>` | Only include usage from the last N days | all history |
-| `--top <N>` | Limit ranked breakdowns and the recent feed to N rows | `10` |
-| `--json` | Emit machine-readable JSON instead of the dashboard | off |
-| `--plain` | Disable colors and the banner (plain text) | off |
-| `-h`, `--help` | Print help | |
-| `-V`, `--version` | Print version | |
+| `--since <DAYS\|DATE>` | Cover DAYS calendar days, counting today (`7` or `7d`), or from a date to today | 7 days; all time with `--all` or `--json` |
+| `--day <DATE>` | Cover one day: a date, `today` or `yesterday`. Not with `--since` | |
+| `--all` | Every table and every day, instead of the one screen | off |
+| `--top <N>` | Rows in each ranked table and session list of `--all` and `--json`. Days are never cut | `10` |
+| `--json` | Print the report as JSON | off |
+| `--plain` | Turn off colors | off |
+| `--ascii` | Draw with ASCII characters only | off |
+| `--titles` | Show session titles, which Kiro makes from your first prompt | off |
+| `--store <v3\|v2>` | Which Kiro CLI session store to read | `v3` |
+| `-h`, `--help`, `-V`, `--version` | Print help or the version | |
+
+Days are UTC. Turns dated after today mean a wrong clock: the screens leave them out, and a note on stderr counts them.
 
 ### Scripting with `--json`
 
@@ -135,66 +149,47 @@ kusage --json | jq -r '.by_model[0].label'
 kusage --json | jq -r '.by_day[] | [.date, .credits] | @tsv'
 ```
 
-With `--store v3`, the report also has `summary.tool_failures`, `summary.tool_denials`, `summary.background_credits` (credits charged outside every turn, not part of `summary.credits`) and `source` (format versions, and what was left out). `recent[].title` is `null`, because Kiro v3 makes titles from your first prompt.
+For v3, the report also has `summary.tool_failures`, `summary.tool_denials`, `summary.background_credits` (credits charged outside every turn, not part of `summary.credits`) and `source` (format versions, and what was left out). `recent[].title` is `null` for v3 unless you add `--titles`.
 
-### Reading the dashboard
+### Reading the screen
 
-The dashboard has five sections, top to bottom:
+**Typical** is the median of the 4 windows of the same length before the one shown. For one day, it is the median of the 28 days before. Windows that start before your first usage don't count. "usually" is the average credits per turn in those windows. Today alone has no comparison, because it isn't over yet.
 
-| Section | What it shows |
+In the chart, each bar is one day; a longer window gets a bar for each week, or for each 30 days or more. A dot is a day with no usage. The peak is yellow, the days the report covers are bright, and the others are dim.
+
+A comparison is green at 25% or more below typical, yellow at 25% or more above, and red from twice typical.
+
+In the tables, share is the part of the credits in the window. The one screen shows at most 5 rows in each table and folds rows under 5% into "others". A session row ends with its number of turns, or with the first of these that applies:
+
+| Note | Meaning |
 | --- | --- |
-| **Summary** | Total sessions, turns, requests, tool uses, and credits, with a bar comparing your latest day to your busiest. |
-| **By Model** | Which models you use most, ranked by credits, with an impact bar and a color-coded share. |
-| **By Project** | Same ranking, grouped by the working directory each session ran in. |
-| **By Day** | A day-by-day mini-bar timeline of credit usage, most recent day first. |
-| **Recent Sessions** | Your latest sessions in reverse-chronological order (by project for v3), with a status glyph and the change in credits versus the previous session. |
+| `✗ 2/30 failed` | 2 of its 30 turns ended in an error |
+| `1/24 cancelled` | One turn was cancelled |
+| `unfinished` | A turn has no end: it is still running, or Kiro stopped in the middle (v3 only) |
 
-Status glyphs in the recent feed:
+`--all` also shows totals. "Background" is credits charged outside every turn, "Failed" and "Denied" count tool calls. Kiro v2 records none of these, so they show as `n/a` with `--store v2`.
 
-| Glyph | Meaning |
+### Terminals
+
+| What | When |
 | --- | --- |
-| `✓` | Completed normally |
-| `…` | Not finished: still running, or stopped with no end recorded (v3 only) |
-| `~` | Cancelled or interrupted |
-| `✗` | Ended in an error |
+| Color | Output is a terminal, and there is no `--plain`, `TERM` is not `dumb`, and `NO_COLOR` is unset or empty |
+| ASCII | `--ascii`, or the locale (`LC_ALL`, `LC_CTYPE`, `LANG`) is not UTF-8, or the terminal is `dumb` or `linux` |
+| Width | The terminal's width, kept between 40 and 100 columns. 80 when the output is not a terminal |
 
-<details>
-<summary>Example output (plain text)</summary>
+Below 64 columns, the tables have no bars and the session lists have no notes.
 
-```
-kusage  Kiro CLI (v2) usage
-2026-06-29  →  2026-07-03
+## What changed since 0.1.0
 
-  Sessions        12    Turns          178
-  Requests       917    Tool uses      812
-  Credits       1.7k
-  Latest    ████░░░░░░░░░░░░ 223 of peak day
-  Tokens     n/a (not reported by Kiro)
+These changes can break scripts:
 
-── By Model ────────────────────────────────────────────────────────────
-   1. claude-opus-4.8           1.7k  98.1% ████████████████
-   2. claude-opus-4.6           31.7   1.8% ░░░░░░░░░░░░░░░░
-   3. claude-sonnet-4.6          0.9   0.1% ░░░░░░░░░░░░░░░░
+- `kusage` reads the v3 store by default. Use `--store v2` for the old one.
+- `--since N` covers UTC calendar days, today and the N-1 days before. It was the last N × 24 hours. This also applies to `--json` and to `--store v2`.
+- Without flags, `kusage` shows the last 7 days on one screen. `--all` shows everything. The old dashboard and its banner are gone.
+- Titles show only with `--titles`. The v2 JSON still has them.
+- `--top 0` is refused. It used to mean 1.
 
-── By Project ──────────────────────────────────────────────────────────
-   1. work/service-api          1.7k  95.8% ████████████████
-   2. home/dotfiles             73.1   4.2% █░░░░░░░░░░░░░░░
-
-── By Day ──────────────────────────────────────────────────────────────
-  2026-07-03  ████░░░░░░░░░░░░     223  2 sess
-  2026-07-02  █████████░░░░░░░     521  5 sess
-  2026-07-01  ████████████████     900  1 sess
-  2026-06-30  ░░░░░░░░░░░░░░░░     5.0  2 sess
-  2026-06-29  ██░░░░░░░░░░░░░░    92.5  2 sess
-
-── Recent Sessions ─────────────────────────────────────────────────────
-   1. ✓ add pagination to the users endpoint      21.4   +12%
-   2. ~ refactor the auth middleware               9.3   -57%
-   3. ✗ migrate the config loader                  1.2    -87%
-────────────────────────────────────────────────────────────────────────
-```
-
-</details>
+The JSON for `--store v2` has the same shape as before.
 
 ## Contributing
 
@@ -214,21 +209,14 @@ cargo fmt              # format
 <details open>
 <summary><strong>Where the data comes from</strong></summary>
 
-Kiro CLI v2 stores each chat session as a JSON file at:
-
-```
-~/.kiro/sessions/cli/<session-uuid>.json
-```
-
-Each file records per-turn metadata: credit metering, request and tool-use counts, timing, how the turn ended, and the model in use. `kusage` reads these files **read-only** and aggregates them. It never modifies Kiro's data.
-
-Kiro CLI v3 stores each session as a folder, which `--store v3` reads:
+Kiro CLI v3 stores each session as a folder, and v2 (`--store v2`) stores it as one file:
 
 ```
 ~/.kiro/sessions/<workspace-hash>/sess_<uuid>/{session.json,messages.jsonl}
+~/.kiro/sessions/cli/<session-uuid>.json
 ```
 
-A v3 turn that has no final cost yet, such as one still running, gets an estimate from the session's running credit total. Cloud sessions are not stored on your machine, so `kusage` can't see them.
+They record credits, requests, tool calls, timing and how each turn ended. `kusage` reads these files **read-only** and adds them up. A v3 turn that has no final cost yet, such as one still running, gets an estimate from the session's running credit total. Cloud sessions are not stored on your machine, so `kusage` can't see them.
 
 If your Kiro home lives somewhere else, point `kusage` at it with `KIRO_DIR` (or `KIRO_HOME`):
 
@@ -242,7 +230,7 @@ kusage
 <details>
 <summary><strong>Credits, not tokens</strong></summary>
 
-Kiro reports cost as **credits** (each model has a rate multiplier), not raw token counts. The token fields exist in Kiro's data but aren't populated yet, so `kusage` shows `Tokens: n/a` until Kiro starts reporting them. Credits are the headline cost metric everywhere in the dashboard.
+Kiro reports cost as **credits** (each model has a rate multiplier). v3 has no token counts, and v2 has the fields but never fills them, so the screens leave tokens out.
 
 </details>
 
@@ -255,17 +243,17 @@ Kiro reports cost as **credits** (each model has a rate multiplier), not raw tok
 - No telemetry or analytics.
 - Read-only: it never writes to Kiro's session data.
 
-The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them, and never prints message text or v3 titles.
+The only files it reads are your local Kiro session files. v3 traces hold your messages and tool output; `kusage` takes only metrics from them and never prints message text. Titles can hold private text, so the screens and the v3 JSON show them only with `--titles`.
 
 </details>
 
 <details>
 <summary><strong>Scope</strong></summary>
 
-- **In:** read-only local parsing, aggregation by model / project / day / session, the dashboard, a `--json` mode, and flags for time window, top-N, and plain output.
-- **Not yet (v1):** no network features, no telemetry, no watch/live mode, no export beyond `--json`.
+- **In:** read-only local parsing, totals by project, agent, model, day and session, the two screens, and `--json`.
+- **Not yet:** no network features, no telemetry, no watch/live mode, no export beyond `--json`.
 
-Inspired by [ccusage](https://github.com/ccusage/ccusage) for the concept and by `rtk`'s history view for the look.
+Inspired by [ccusage](https://github.com/ccusage/ccusage) for the concept.
 
 </details>
 

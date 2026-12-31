@@ -18,7 +18,7 @@ Done in #5: `src/normalized.rs` holds the shared types; the v2 adapter is in `sr
 - [x] ⚡ Small fixes: DayRow doc vs sort (aggregate.rs:73 vs 241-242); `project_label` on Windows paths (125); `truncate` should use display width (render.rs:268-276).
 
 ## P2 — v3 loader
-Done with `--store v3` in `src/loader_v3.rs` and `src/model_v3.rs`. Still open: the `lastModifiedAt` early skip, MCP calls, sub-agent names and context %.
+Done: v3 is the default store, read by `src/loader_v3.rs` and `src/model_v3.rs`. Still open: the `lastModifiedAt` early skip, MCP calls, sub-agent names and context %.
 - [x] `loader::v3`: resolve `$KIRO_HOME|~/.kiro` + `/sessions`; walk `<16-hex>/sess_*/` and **exclude `sessions/cli/`** (the v2 store). Read `session.json` first and skip early:
   - a file over 1 MB, or one whose `id` is not the folder name
   - an unknown `schemaVersion` major (warn)
@@ -40,23 +40,23 @@ Done with `--store v3` in `src/loader_v3.rs` and `src/model_v3.rs`. Still open: 
 - [x] ⚡ Fixture tests from the P0 sample, plus synthetic edge cases: null usage, no turn_end, a truncated last line, a turn with a sub-agent, an `/agent` switch mid-session, a trailing-slash cwd.
 
 ## P3 — Dual-store and detection
-- [ ] `--store auto|v2|v3|all` (`v2` and `v3` are done). `auto` means every store present; `sessions/cli` and the v3 buckets sit side by side under `~/.kiro/sessions/`. Tag each session with its source.
+- [ ] `--store auto|v2|v3|all` (`v2` and `v3` are done, `v3` is the default). `auto` means every store present; `sessions/cli` and the v3 buckets sit side by side under `~/.kiro/sessions/`. Tag each session with its source.
 - [ ] **Dedupe v2 sessions that were resumed in v3** (migration creates a v3 copy). The link field is still unknown (3.13 sample had no v2 sessions; check `~/.kiro/session-relationships/`); without one, use a heuristic (same cwd, same title, and the v3 created time after the v2 updated time) and warn.
 - [x] Keep `KIRO_DIR` as an override. Document `KIRO_HOME`.
 
 ## P4 — UX and output
-- [ ] **New: By Agent section and `--agent <name>` filter.** The agent comes from `agentMode`, with per-tool `_meta.kiro.agentMode` for `/agent` switches. Show work an agent did as a sub-agent (`subAgentName`) as "delegated turns" with no separate credit figure, because the cost stays on the parent turn.
+- [ ] **New: By Agent section (done) and `--agent <name>` filter.** The agent comes from `agentMode`, with per-tool `_meta.kiro.agentMode` for `/agent` switches. Show work an agent did as a sub-agent (`subAgentName`) as "delegated turns" with no separate credit figure, because the cost stays on the parent turn.
 - [ ] Optional v3-only metrics (`--detail`, or the JSON output only): tool failure rate, MCP calls by server, skill loads, approval wait time (row timestamps from `pending_interaction` to `interaction_resolved`), and effort level. Note that `elapsedTime` includes waits.
-- [ ] Replace the "Kiro CLI (v2) usage" labels (render.rs:49,106) with the detected stores and versions.
+- [x] (labels are gone) Replace the "Kiro CLI (v2) usage" labels (render.rs:49,106) with the detected stores and versions.
 - [ ] JSON: add `schema_version`, `data_dirs`, `skipped`, `sources`, and `kiro_schema_versions` (seen in `session.json.schemaVersion`). Treat it as a breaking change to `output.rs:11-57` and bump the kusage minor version.
 - [ ] `--verbose`: print skip reasons, which today are discarded at loader.rs:61.
-- [ ] Update the empty-state hint (main.rs:62-69) to mention the v3 path, KIRO_HOME, and that **cloud sessions aren't on disk**.
-- [ ] Tokens row: v3 never has tokens, so hide the row instead of showing "n/a" (render.rs:155-162). Consider a context-% stat instead.
-- [ ] README: update lines 10, 154, 206-226, and the flags table at 106-113. Add a privacy note: kusage reads traces that contain customer data but outputs only metrics.
+- [x] Update the empty-state hint (main.rs:62-69) to mention the v3 path, KIRO_HOME, and that **cloud sessions aren't on disk**.
+- [x] Tokens row (gone): v3 never has tokens, so hide the row instead of showing "n/a" (render.rs:155-162). Consider a context-% stat instead.
+- [x] README: update lines 10, 154, 206-226, and the flags table at 106-113. Add a privacy note: kusage reads traces that contain customer data but outputs only metrics.
 
 ## P5 — Housekeeping and nice-to-haves
 - [ ] ⚡ Fix the MSRV: set Cargo.toml:5 and the README.md:13 badge to 1.88 (needed by the locked `time` 0.3.53), or pin older deps.
-- [ ] ⚡ Add tests for loader, output and style (none exist).
+- [x] ⚡ Add tests for loader, output and style (none exist).
 - [ ] Per-model credit multiplier display (v2 `rate_multiplier` is parsed but unused; v3 has it only via ACP).
 - [ ] Optional ACP account mode: spawn `kiro-cli acp --agent-engine v3 --auth-method cli`, call `_kiro/account/getUsage`, and exit. It needs a signed-in Kiro and starts the user's MCP servers, so keep it opt-in.
 - [ ] Parallel parse with rayon if the scan time matters (the write-up's Python script scans 3 GB in 1.3 s, so it probably doesn't).

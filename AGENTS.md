@@ -1,6 +1,6 @@
 # AGENTS.md
 
-kusage is a Rust CLI. It reads local Kiro CLI session files and prints a usage report (ANSI dashboard or `--json`). It has no network access and no unsafe code.
+kusage is a Rust CLI. It reads local Kiro CLI session files (the v3 store, or v2 with `--store v2`) and prints a usage report: one screen, every table (`--all`) or `--json`. It has no network access and no unsafe code.
 
 ## Read first
 - `docs/CONTEXT.md`: code map with `file:line` refs. Re-verify the refs if HEAD is past the commit it names.
@@ -17,13 +17,15 @@ cargo fmt --check
 MSRV: see `rust-version` in Cargo.toml.
 
 ## Code rules
-- Keep `src/aggregate.rs` pure. Put format-specific parsing in the loader and model modules.
+- Keep `aggregate.rs`, `trend.rs`, `window.rs` and `render.rs` in `src/` pure. Put format-specific parsing in the loader and model modules.
 - Parse leniently: unknown fields and event types must not fail a session. Count skipped files and lines.
+- For v3, the screens match those of a peer version of kusage byte for byte, and the maintainer compares the two.
 - One issue per PR.
 
 ## Privacy
 Kiro session traces contain customer data.
-- kusage outputs metrics only: never message text, tool args, tool output, titles or workspace paths beyond the project label.
+- kusage outputs metrics only: never message text, tool args, tool output, or workspace paths beyond the project label. Titles only with `--titles`, and in the v2 JSON.
+- Pass all text from session files through `style::clean` (or `fit`) before it goes to the terminal.
 - To inspect a real store, read its structure only, with jq. Do not open trace files directly:
   `jq -c '[paths(scalars) as $p | "\($p|map(tostring)|join(".")):\(getpath($p)|type)"]' <file>`
 - Fixtures in `tests/fixtures/` keep keys, event types, enum values, numbers, booleans, timestamps and ids. Replace every other string with `"REDACTED"`, and workspace paths with `"/redacted/project"`.
