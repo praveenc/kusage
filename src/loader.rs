@@ -1,77 +1,144 @@
-//! Discovery and loading of Kiro CLI session sidecar files.
+//! Finding the Kiro sessions folder, and loading the v2 store.
 //!
-//! Kiro stores CLI sessions at `~/.kiro/sessions/cli/<uuid>.json`. This module
-//! locates that directory (respecting a `KIRO_HOME`/`KIRO_DIR` override), reads
-//! every `*.json` sidecar, and parses each into a [`Session`], then converts it
-//! to a [`NormalizedSession`]. Malformed or
+//! Kiro CLI v2 stores sessions at `<sessions>/cli/<uuid>.json`. Malformed or
 //! partial files are skipped rather than aborting the whole load, so one bad
 //! file never blocks the report.
 
-use std::fs;
+use std::collections::BTreeSet;
+use std::fs::{self, ReadDir};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 
 use crate::model::Session;
 use crate::normalized::NormalizedSession;
+use crate::style::clean;
 
-/// Resolve the directory that holds Kiro CLI session sidecar files.
-///
-/// Resolution order:
-/// 1. `KIRO_DIR` / `KIRO_HOME` environment variable, if set, joined with
-///    `sessions/cli`.
-/// 2. The default `~/.kiro/sessions/cli`.
-pub fn sessions_dir() -> Result<PathBuf> {
-    if let Some(root) = std::env::var_os("KIRO_DIR").or_else(|| std::env::var_os("KIRO_HOME")) {
-        return Ok(Path::new(&root).join("sessions").join("cli"));
-    }
-    let home = dirs::home_dir().context("could not determine home directory")?;
-    Ok(home.join(".kiro").join("sessions").join("cli"))
+/// What a load found.
+#[derive(Debug, Default)]
+pub struct Loaded {
+    /// v3 sessions have a trace, and come in folder order.
+    pub sessions: Vec<NormalizedSession>,
+    pub stats: LoadStats,
 }
 
-/// Load and parse every session sidecar under `dir`.
-///
-/// Returns the successfully parsed sessions along with a count of files that
-/// were skipped due to read or parse errors. An empty or missing directory
-/// yields an empty vector (not an error), so callers can render a friendly
-/// "no data" state.
-pub fn load_sessions(dir: &Path) -> Result<(Vec<NormalizedSession>, usize)> {
+/// Where the sessions came from, and what was left out.
+#[derive(Debug, Default)]
+pub struct LoadStats {
+    /// Every v3 `schemaVersion` seen.
+    pub schema_versions: BTreeSet<String>,
+    /// v3 session folders with no `messages.jsonl`: Kiro makes one for each unused
+    /// "New Session".
+    pub empty_sessions: u64,
+    /// Sessions, or whole v3 workspace folders, that could not be read. Symlinks
+    /// count here.
+    pub skipped_sessions: u64,
+    /// v3 trace lines that were not valid events, in sessions that did load.
+    pub bad_lines: u64,
+}
+
+/// The sessions folder under `KIRO_DIR`, else `KIRO_HOME`, else `~/.kiro`. An
+/// empty variable counts as unset. The v2 store is its `cli` folder.
+pub fn sessions_dir() -> Result<PathBuf> {
+    let root = ["KIRO_DIR", "KIRO_HOME"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .find(|v| !v.is_empty());
+    let root = match root {
+        Some(root) => PathBuf::from(root),
+        None => dirs::home_dir()
+            .context("set HOME, or point KIRO_HOME at your Kiro folder")?
+            .join(".kiro"),
+    };
+    Ok(root.join("sessions"))
+}
+
+/// List a folder, or say why it can't be read.
+pub fn list(dir: &Path) -> Result<ReadDir> {
+    fs::read_dir(dir).map_err(|e| {
+        let reason = match e.kind() {
+            ErrorKind::NotFound => "not found".to_string(),
+            ErrorKind::PermissionDenied => "permission denied".to_string(),
+            ErrorKind::NotADirectory => "not a folder".to_string(),
+            _ => e.to_string(),
+        };
+        anyhow!(
+            "can't read or write {}: {reason}",
+            clean(&dir.to_string_lossy())
+        )
+    })
+}
+
+/// Whether `dir` holds any v2 session file.
+pub fn has_sessions(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|e| is_session_file(&e.path())))
+}
+
+fn is_session_file(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "json")
+}
+
+/// Load every v2 session file in `dir`. A missing `dir` holds no sessions. Titles
+/// can hold private text, so they stay out unless `titles` is set.
+pub fn load_sessions(dir: &Path, titles: bool) -> Result<Loaded> {
+    let mut out = Loaded::default();
     if !dir.exists() {
-        return Ok((Vec::new(), 0));
+        return Ok(out);
     }
-
-    let mut sessions = Vec::new();
-    let mut skipped = 0usize;
-
-    let entries = fs::read_dir(dir)
-        .with_context(|| format!("failed to read sessions directory: {}", dir.display()))?;
-
-    for entry in entries {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => {
-                skipped += 1;
-                continue;
-            }
+    for entry in list(dir)? {
+        let Ok(entry) = entry else {
+            out.stats.skipped_sessions += 1;
+            continue;
         };
         let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+        if !is_session_file(&path) {
             continue;
         }
         match parse_session_file(&path) {
-            Ok(session) => sessions.push(session.into()),
-            Err(_) => skipped += 1,
+            Ok(session) => {
+                let mut session = NormalizedSession::from(session);
+                session.title = session.title.filter(|_| titles);
+                out.sessions.push(session);
+            }
+            Err(_) => out.stats.skipped_sessions += 1,
         }
     }
-
-    Ok((sessions, skipped))
+    Ok(out)
 }
 
-/// Read and parse a single session sidecar file.
 fn parse_session_file(path: &Path) -> Result<Session> {
-    let bytes = fs::read(path)
-        .with_context(|| format!("failed to read session file: {}", path.display()))?;
-    let session: Session = serde_json::from_slice(&bytes)
-        .with_context(|| format!("failed to parse session file: {}", path.display()))?;
-    Ok(session)
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_v2_files_and_counts_bad_ones() {
+        let dir = std::env::temp_dir().join(format!("kusage-v2-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!has_sessions(&dir));
+        assert!(load_sessions(&dir, true).unwrap().sessions.is_empty());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.history"), "x").unwrap();
+        assert!(!has_sessions(&dir));
+        fs::write(
+            dir.join("a.json"),
+            r#"{"session_id":"a","title":"private"}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("b.json"), "{").unwrap();
+        assert!(has_sessions(&dir));
+        let hidden = load_sessions(&dir, false).unwrap();
+        let shown = load_sessions(&dir, true).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            (hidden.sessions.len(), hidden.stats.skipped_sessions),
+            (1, 1)
+        );
+        assert_eq!(hidden.sessions[0].title, None);
+        assert_eq!(shown.sessions[0].title.as_deref(), Some("private"));
+    }
 }

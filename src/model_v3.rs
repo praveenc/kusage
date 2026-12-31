@@ -10,6 +10,7 @@ use std::fmt;
 use std::io::{self, BufRead};
 
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use time::{OffsetDateTime, UtcOffset};
 
 use crate::normalized::{parse_ts, Charge, NormalizedTurn, Status};
@@ -24,7 +25,6 @@ trait Slot<'de> {
     /// Called first for every value, whatever its type.
     fn found(&mut self) {}
     fn text(&mut self, _text: Cow<'de, str>) {}
-    fn number(&mut self, _number: f64) {}
     fn boolean(&mut self, _boolean: bool) {}
 
     /// Read the value of one object member.
@@ -41,12 +41,6 @@ trait Slot<'de> {
 impl<'de> Slot<'de> for Option<Cow<'de, str>> {
     fn text(&mut self, text: Cow<'de, str>) {
         *self = Some(text);
-    }
-}
-
-impl Slot<'_> for f64 {
-    fn number(&mut self, number: f64) {
-        *self = number;
     }
 }
 
@@ -85,21 +79,18 @@ impl<'de, S: Slot<'de>> Visitor<'de> for Fill<'_, S> {
         Ok(())
     }
 
-    fn visit_u64<E>(self, v: u64) -> Result<(), E> {
+    fn visit_u64<E>(self, _: u64) -> Result<(), E> {
         self.0.found();
-        self.0.number(v as f64);
         Ok(())
     }
 
-    fn visit_i64<E>(self, v: i64) -> Result<(), E> {
+    fn visit_i64<E>(self, _: i64) -> Result<(), E> {
         self.0.found();
-        self.0.number(v as f64);
         Ok(())
     }
 
-    fn visit_f64<E>(self, v: f64) -> Result<(), E> {
+    fn visit_f64<E>(self, _: f64) -> Result<(), E> {
         self.0.found();
-        self.0.number(v);
         Ok(())
     }
 
@@ -131,6 +122,14 @@ impl<'de, S: Slot<'de>> Visitor<'de> for Fill<'_, S> {
     }
 }
 
+/// Read a number, or 0 when the value is of another type. Parses the digits here,
+/// because by default `serde_json` can be off by the last bit, which shows when a
+/// total is close to a rounding step.
+fn next_number<'de, A: MapAccess<'de>>(map: &mut A) -> Result<f64, A::Error> {
+    let number = map.next_value::<&RawValue>()?.get().parse();
+    Ok(number.ok().filter(|n: &f64| n.is_finite()).unwrap_or(0.0))
+}
+
 /// Fill `slot` from `json` as far as it is valid. What comes before a mistake
 /// or a cut-off end still counts, so the caller must check that the fields it
 /// needs are there.
@@ -147,10 +146,11 @@ fn fill<'de>(json: &'de [u8], slot: &mut impl Slot<'de>) {
 // ---------------------------------------------------------------------------
 
 /// The `session.json` fields that kusage uses. Empty text counts as missing.
-/// The title is left out on purpose: Kiro makes it from the first prompt.
 #[derive(Debug, PartialEq)]
 pub struct Header {
     pub id: String,
+    /// Private: Kiro makes it from the first prompt.
+    pub title: Option<String>,
     pub project_path: Option<String>,
     pub model: Option<String>,
     pub agent: Option<String>,
@@ -163,6 +163,7 @@ pub struct Header {
 #[derive(Default)]
 struct RawHeader<'a> {
     id: Option<Cow<'a, str>>,
+    title: Option<Cow<'a, str>>,
     workspace_paths: FirstText<'a>,
     root_paths: FirstText<'a>,
     model: Option<Cow<'a, str>>,
@@ -177,6 +178,7 @@ impl<'de> Slot<'de> for RawHeader<'de> {
     fn member<A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
         let slot = match key {
             "id" => &mut self.id,
+            "title" => &mut self.title,
             "modelId" => &mut self.model,
             "agentMode" => &mut self.agent,
             "effortLevel" => &mut self.effort,
@@ -216,6 +218,7 @@ pub fn parse_header(json: &[u8]) -> Option<Header> {
     let time = |text: Option<Cow<str>>| text.as_deref().and_then(parse_utc);
     Some(Header {
         id: raw.id?.into_owned(),
+        title: owned(raw.title),
         project_path: owned(raw.workspace_paths.text).or_else(|| owned(raw.root_paths.text)),
         model: owned(raw.model),
         agent: owned(raw.agent),
@@ -299,7 +302,10 @@ impl<'de> Slot<'de> for Payload<'de> {
             "stopReason" => &mut self.stop_reason,
             "value" => return map.next_value_seed(Fill(&mut self.value)),
             "success" => return map.next_value_seed(Fill(&mut self.success)),
-            "elapsedTime" => return map.next_value_seed(Fill(&mut self.elapsed_ms)),
+            "elapsedTime" => {
+                self.elapsed_ms = next_number(map)?;
+                return Ok(());
+            }
             "requestIds" => return map.next_value_seed(Fill(&mut self.requests)),
             "promptTurnSummaries" => return map.next_value_seed(Fill(&mut self.credits)),
             _ => return map.next_value::<IgnoredAny>().map(drop),
@@ -321,7 +327,8 @@ impl<'de> Slot<'de> for Value {
             "auxiliary" => &mut split.auxiliary,
             _ => return map.next_value::<IgnoredAny>().map(drop),
         };
-        map.next_value_seed(Fill(slot))
+        *slot = next_number(map)?;
+        Ok(())
     }
 }
 
@@ -348,7 +355,10 @@ impl<'de> Slot<'de> for Entry<'de> {
     fn member<A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<(), A::Error> {
         match key {
             "unit" => map.next_value_seed(Fill(&mut self.unit)),
-            "usage" => map.next_value_seed(Fill(&mut self.usage)),
+            "usage" => {
+                self.usage = next_number(map)?;
+                Ok(())
+            }
             _ => map.next_value::<IgnoredAny>().map(drop),
         }
     }

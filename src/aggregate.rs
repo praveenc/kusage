@@ -16,14 +16,16 @@ use crate::normalized::{NormalizedSession, NormalizedTurn, Source, Status};
 pub struct Summary {
     pub sessions: usize,
     pub turns: usize,
-    pub requests: u64,
-    pub tool_uses: u64,
-    pub tool_failures: u64,
-    pub tool_denials: u64,
+    // `None` when no turn records it.
+    pub requests: Option<u64>,
+    pub tool_uses: Option<u64>,
+    pub tool_failures: Option<u64>,
+    pub tool_denials: Option<u64>,
     /// Credits charged to turns. Every breakdown splits this number.
     pub credits: f64,
     /// Credits charged outside every turn. Not part of `credits`.
-    pub background_credits: f64,
+    /// `None` for v2, which does not record them.
+    pub background_credits: Option<f64>,
     pub input_tokens: u64,
     pub output_tokens: u64,
     /// Total active duration across all turns, in seconds.
@@ -33,7 +35,7 @@ pub struct Summary {
     pub last_day: Option<Date>,
 }
 
-/// A ranked breakdown row (used for By Model, By Project).
+/// A ranked breakdown row (by model, project or agent).
 #[derive(Debug, Clone)]
 pub struct GroupRow {
     pub label: String,
@@ -52,16 +54,24 @@ pub struct DayRow {
     pub sessions: usize,
 }
 
-/// A recent session entry for the reverse-chronological feed.
+/// One session's in-window totals.
 #[derive(Debug, Clone)]
-pub struct RecentRow {
-    /// The session title in v2. v3 titles come from the prompt, so v3 has the
-    /// project label here.
-    pub title: String,
+pub struct SessionRow {
+    pub id: String,
+    /// `None` when there is none, or when the loader left it out.
+    pub title: Option<String>,
+    pub cwd: Option<String>,
+    pub project: String,
     pub credits: f64,
+    pub turns: usize,
+    pub cancelled_turns: usize,
+    pub error_turns: usize,
+    /// The worst turn.
     pub status: Status,
-    /// Signed percent change in credits versus the previous session in the feed.
+    /// In `Report::recent`: signed percent change in credits versus the
+    /// next-older session in the list.
     pub delta_pct: Option<f64>,
+    /// When the newest in-window turn ended.
     pub when: Option<OffsetDateTime>,
 }
 
@@ -71,11 +81,15 @@ pub struct Report {
     pub summary: Summary,
     pub by_model: Vec<GroupRow>,
     pub by_project: Vec<GroupRow>,
+    pub by_agent: Vec<GroupRow>,
     pub by_day: Vec<DayRow>,
-    pub recent: Vec<RecentRow>,
+    /// Newest first.
+    pub recent: Vec<SessionRow>,
+    /// Most credits first.
+    pub biggest: Vec<SessionRow>,
 }
 
-/// Running totals for one By Model / By Project group.
+/// Running totals for one group of a ranked breakdown.
 #[derive(Debug, Default)]
 struct GroupAcc {
     credits: f64,
@@ -90,45 +104,57 @@ struct DayAcc {
     sessions: usize,
 }
 
-/// A turn is in-window when there is no cutoff, or it ended on/after the
-/// cutoff. Turns without an end time are kept only when there is no window
-/// (we cannot place them in time otherwise).
-fn in_window(turn: &NormalizedTurn, since: Option<OffsetDateTime>) -> bool {
-    match since {
-        None => true,
-        Some(cutoff) => turn.end.is_some_and(|t| t >= cutoff),
+/// The time that a report covers. Without limits, it covers everything.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Span {
+    /// Only what ended at or after this time.
+    pub since: Option<OffsetDateTime>,
+    /// Only what ended before this time.
+    pub until: Option<OffsetDateTime>,
+}
+
+impl Span {
+    #[cfg(test)]
+    pub fn since(since: OffsetDateTime) -> Span {
+        Span {
+            since: Some(since),
+            until: None,
+        }
+    }
+
+    fn contains(&self, at: OffsetDateTime) -> bool {
+        self.since.is_none_or(|since| at >= since) && self.until.is_none_or(|until| at < until)
+    }
+
+    /// The session's turns in this span. A turn without an end time can't be
+    /// placed, so it counts only when the span has no start.
+    fn turns<'a>(
+        &'a self,
+        session: &'a NormalizedSession,
+    ) -> impl Iterator<Item = &'a NormalizedTurn> {
+        session
+            .turns
+            .iter()
+            .filter(|t| t.end.map_or(self.since.is_none(), |end| self.contains(end)))
+    }
+
+    /// Credits charged to no turn. They count even when the session has no turn
+    /// in the span.
+    fn background_credits(&self, session: &NormalizedSession) -> f64 {
+        session
+            .background
+            .iter()
+            .filter(|c| self.contains(c.at))
+            .map(|c| c.credits)
+            .sum()
     }
 }
 
-/// Credits charged to no turn, inside the window. They count even when the
-/// session has no turn there.
-fn background_credits(session: &NormalizedSession, since: Option<OffsetDateTime>) -> f64 {
-    session
-        .background
-        .iter()
-        .filter(|c| since.is_none_or(|cutoff| c.at >= cutoff))
-        .map(|c| c.credits)
-        .sum()
-}
-
-/// The session's in-window turns.
-fn window_turns(
-    session: &NormalizedSession,
-    since: Option<OffsetDateTime>,
-) -> impl Iterator<Item = &NormalizedTurn> {
-    session.turns.iter().filter(move |t| in_window(t, since))
-}
-
-/// Best available timestamp for a session: latest turn end, else updated,
-/// else created.
-fn session_time(session: &NormalizedSession) -> Option<OffsetDateTime> {
-    session
-        .turns
-        .iter()
-        .filter_map(|t| t.end)
-        .max()
-        .or(session.updated)
-        .or(session.created)
+/// Add `n` to a total that is unknown until something is added.
+fn add(total: &mut Option<u64>, n: Option<u64>) {
+    if let Some(n) = n {
+        *total = Some(total.unwrap_or(0) + n);
+    }
 }
 
 /// Shorten a project path to a readable label (last two path components).
@@ -173,31 +199,29 @@ fn session_project(session: &NormalizedSession) -> String {
 
 /// Aggregate sessions into a full report.
 ///
-/// `since` optionally drops usage older than the cutoff. The window is applied
-/// at the *turn* level: a session that spans the cutoff contributes only the
-/// turns that fall inside the window, so the Summary, By Model, By Project, and
-/// By Day sections all agree on the same date range. Recent Sessions lists
-/// sessions with any in-window activity, using their in-window totals.
-/// `top_n` limits the By-X breakdowns and recent feed length.
-pub fn aggregate(
-    sessions: &[NormalizedSession],
-    since: Option<OffsetDateTime>,
-    top_n: usize,
-) -> Report {
+/// `span` applies to *turns*: a session that starts before it contributes only
+/// its later turns, so every section covers the same dates. `top_n` limits the
+/// ranked breakdowns and the session lists, but not the days.
+pub fn aggregate(sessions: &[NormalizedSession], span: Span, top_n: usize) -> Report {
     // Sessions with at least one in-window turn.
     let included: Vec<&NormalizedSession> = sessions
         .iter()
-        .filter(|s| window_turns(s, since).next().is_some())
+        .filter(|s| span.turns(s).next().is_some())
         .collect();
 
     let mut summary = Summary {
         sessions: included.len(),
-        background_credits: sessions.iter().map(|s| background_credits(s, since)).sum(),
+        background_credits: sessions
+            .iter()
+            .filter(|s| s.source == Source::V3)
+            .map(|s| span.background_credits(s))
+            .reduce(|a, b| a + b),
         ..Default::default()
     };
     let mut duration_ms = 0u64;
     let mut by_model: HashMap<String, GroupAcc> = HashMap::new();
     let mut by_project: HashMap<String, GroupAcc> = HashMap::new();
+    let mut by_agent: HashMap<String, GroupAcc> = HashMap::new();
     let mut by_day: HashMap<Date, DayAcc> = HashMap::new();
 
     for session in &included {
@@ -205,16 +229,16 @@ pub fn aggregate(
         let mut s_turns = 0usize;
         let mut days_seen: HashSet<Date> = HashSet::new();
 
-        for turn in window_turns(session, since) {
+        for turn in span.turns(session) {
             s_credits += turn.credits;
             s_turns += 1;
 
             summary.turns += 1;
             summary.credits += turn.credits;
-            summary.requests += turn.requests.unwrap_or(0);
-            summary.tool_uses += turn.tool_calls.unwrap_or(0);
-            summary.tool_failures += turn.tool_failures.unwrap_or(0);
-            summary.tool_denials += turn.tool_denials.unwrap_or(0);
+            add(&mut summary.requests, turn.requests);
+            add(&mut summary.tool_uses, turn.tool_calls);
+            add(&mut summary.tool_failures, turn.tool_failures);
+            add(&mut summary.tool_denials, turn.tool_denials);
             summary.input_tokens += turn.input_tokens.unwrap_or(0);
             summary.output_tokens += turn.output_tokens.unwrap_or(0);
             summary.duration_secs += turn.duration_secs.unwrap_or(0.0);
@@ -234,10 +258,12 @@ pub fn aggregate(
             by_day.entry(day).or_default().sessions += 1;
         }
 
+        let agent = session.agent.as_deref().unwrap_or("(unknown)");
         let model = session.model_id.as_deref().unwrap_or("(unknown)");
         for acc in [
             by_model.entry(model.to_string()).or_default(),
             by_project.entry(session_project(session)).or_default(),
+            by_agent.entry(agent.to_string()).or_default(),
         ] {
             acc.credits += s_credits;
             acc.sessions += 1;
@@ -246,6 +272,15 @@ pub fn aggregate(
     }
 
     summary.duration_secs += duration_ms as f64 / 1000.0;
+
+    let mut rows: Vec<SessionRow> = included.iter().map(|s| session_row(s, &span)).collect();
+    // The order of a sum can change its last bit. v3 adds up sessions, as the
+    // peer version does, and v2 adds up turns, as it always did. In the same way, equal
+    // times go by id in v3, and stay in load order in v2.
+    if included.iter().all(|s| s.source == Source::V3) {
+        summary.credits = rows.iter().map(|r| r.credits).sum::<f64>() + 0.0;
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+    }
 
     let total = summary.credits.max(f64::EPSILON);
 
@@ -257,15 +292,17 @@ pub fn aggregate(
             sessions: acc.sessions,
         })
         .collect();
-    // Most recent day first, matching the reverse-chronological Recent feed.
+    // Newest day first, like the recent sessions.
     by_day.sort_by_key(|r| std::cmp::Reverse(r.date));
 
     Report {
         summary,
         by_model: rank_groups(by_model, total, top_n),
         by_project: rank_groups(by_project, total, top_n),
+        by_agent: rank_groups(by_agent, total, top_n),
         by_day,
-        recent: build_recent(&included, since, top_n),
+        recent: recent(rows.clone(), top_n),
+        biggest: biggest(rows, top_n),
     }
 }
 
@@ -291,57 +328,49 @@ fn rank_groups(map: HashMap<String, GroupAcc>, total: f64, top_n: usize) -> Vec<
     rows
 }
 
-/// Build the reverse-chronological recent feed with signed deltas.
-///
-/// Credits and status reflect only in-window turns (see [`aggregate`]), so the
-/// feed agrees with the rest of the report under a `--since` window.
-fn build_recent(
-    sessions: &[&NormalizedSession],
-    since: Option<OffsetDateTime>,
-    top_n: usize,
-) -> Vec<RecentRow> {
-    let win_credits =
-        |s: &NormalizedSession| -> f64 { window_turns(s, since).map(|t| t.credits).sum() };
-
-    // Order by most recent activity, newest first.
-    let mut ordered: Vec<(&NormalizedSession, Option<OffsetDateTime>)> =
-        sessions.iter().map(|s| (*s, session_time(s))).collect();
-    ordered.sort_by_key(|x| std::cmp::Reverse(x.1));
-    ordered.truncate(top_n);
-
-    let mut rows = Vec::with_capacity(ordered.len());
-    for (i, (session, when)) in ordered.iter().enumerate() {
-        let credits = win_credits(session);
-        // Status: worst in-window turn status wins.
-        let status = window_turns(session, since).fold(Status::Ok, |acc, t| acc.worst(t.status));
-
-        // Delta vs the next-older session in the feed.
-        let delta_pct = ordered.get(i + 1).and_then(|(prev, _)| {
-            let prev_credits = win_credits(prev);
-            if prev_credits.abs() < f64::EPSILON {
-                None
-            } else {
-                Some((credits - prev_credits) / prev_credits * 100.0)
-            }
-        });
-
-        let title = match session.source {
-            Source::V2 => session
-                .title
-                .clone()
-                .or_else(|| session.cwd.clone())
-                .unwrap_or_else(|| session.id.clone()),
-            Source::V3 => session_project(session),
-        };
-
-        rows.push(RecentRow {
-            title,
-            credits,
-            status,
-            delta_pct,
-            when: *when,
-        });
+/// One session's row. Only turns in `span` count, so the row agrees with the rest
+/// of the report.
+fn session_row(session: &NormalizedSession, span: &Span) -> SessionRow {
+    let turns: Vec<_> = span.turns(session).collect();
+    let count = |status| turns.iter().filter(|t| t.status == status).count();
+    SessionRow {
+        id: session.id.clone(),
+        title: session.title.clone(),
+        cwd: session.cwd.clone(),
+        project: session_project(session),
+        credits: turns.iter().map(|t| t.credits).sum(),
+        turns: turns.len(),
+        cancelled_turns: count(Status::Cancelled),
+        error_turns: count(Status::Error),
+        status: turns.iter().fold(Status::Ok, |s, t| s.worst(t.status)),
+        delta_pct: None,
+        when: (turns.iter().filter_map(|t| t.end).max())
+            .or(session.updated)
+            .or(session.created),
     }
+}
+
+/// The newest sessions first, each with its change from the next one.
+fn recent(mut rows: Vec<SessionRow>, top_n: usize) -> Vec<SessionRow> {
+    rows.sort_by_key(|r| std::cmp::Reverse(r.when));
+    rows.truncate(top_n);
+    for i in 1..rows.len() {
+        let older = rows[i].credits;
+        if older.abs() >= f64::EPSILON {
+            rows[i - 1].delta_pct = Some((rows[i - 1].credits - older) / older * 100.0);
+        }
+    }
+    rows
+}
+
+/// The sessions with the most credits first.
+fn biggest(mut rows: Vec<SessionRow>, top_n: usize) -> Vec<SessionRow> {
+    rows.sort_by(|a, b| {
+        b.credits
+            .total_cmp(&a.credits)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows.truncate(top_n);
     rows
 }
 
@@ -366,21 +395,15 @@ mod tests {
         cwd: &str,
         turns: &[(f64, &str, &str)],
     ) -> NormalizedSession {
+        let turns: Vec<_> = turns
+            .iter()
+            .map(|(c, s, ts)| NormalizedTurn::new(*c, status(s), parse_ts(ts)))
+            .collect();
         NormalizedSession {
-            id: id.to_string(),
-            source: Source::V2,
             cwd: Some(cwd.to_string()),
             title: Some(format!("t-{id}")),
             model_id: Some(model.to_string()),
-            agent: None,
-            effort: None,
-            created: None,
-            updated: parse_ts(turns.last().map(|t| t.2).unwrap_or("2026-07-01T00:00:00Z")),
-            turns: turns
-                .iter()
-                .map(|(c, s, ts)| NormalizedTurn::new(*c, status(s), parse_ts(ts)))
-                .collect(),
-            background: Vec::new(),
+            ..NormalizedSession::new(id, Source::V2, turns)
         }
     }
 
@@ -409,7 +432,7 @@ mod tests {
 
     #[test]
     fn summary_totals() {
-        let r = aggregate(&fixtures(), None, 10);
+        let r = aggregate(&fixtures(), Span::default(), 10);
         assert_eq!(r.summary.sessions, 3);
         assert_eq!(r.summary.turns, 3);
         assert!((r.summary.credits - 6.0).abs() < 1e-9);
@@ -417,7 +440,7 @@ mod tests {
 
     #[test]
     fn by_model_ranked_desc_with_pct() {
-        let r = aggregate(&fixtures(), None, 10);
+        let r = aggregate(&fixtures(), Span::default(), 10);
         assert_eq!(r.by_model.len(), 2);
         // opus = 5.0, sonnet = 1.0
         assert_eq!(r.by_model[0].label, "opus");
@@ -428,7 +451,7 @@ mod tests {
 
     #[test]
     fn by_project_uses_short_labels() {
-        let r = aggregate(&fixtures(), None, 10);
+        let r = aggregate(&fixtures(), Span::default(), 10);
         let labels: Vec<&str> = r.by_project.iter().map(|g| g.label.as_str()).collect();
         assert!(labels.contains(&"a/proj-x"));
         assert!(labels.contains(&"a/proj-y"));
@@ -436,7 +459,7 @@ mod tests {
 
     #[test]
     fn by_day_bucketed_and_sorted_descending() {
-        let r = aggregate(&fixtures(), None, 10);
+        let r = aggregate(&fixtures(), Span::default(), 10);
         assert_eq!(r.by_day.len(), 2);
         // Newest day first.
         assert!(r.by_day[0].date > r.by_day[1].date);
@@ -447,14 +470,14 @@ mod tests {
 
     #[test]
     fn top_n_truncates_breakdowns() {
-        let r = aggregate(&fixtures(), None, 1);
+        let r = aggregate(&fixtures(), Span::default(), 1);
         assert_eq!(r.by_model.len(), 1);
         assert_eq!(r.recent.len(), 1);
     }
 
     #[test]
     fn recent_is_reverse_chronological() {
-        let r = aggregate(&fixtures(), None, 10);
+        let r = aggregate(&fixtures(), Span::default(), 10);
         // Newest activity first: s2/s3 are on 07-02, s1 on 07-01.
         assert!(r.recent[0].when >= r.recent[1].when);
         assert!(r.recent[1].when >= r.recent[2].when);
@@ -471,14 +494,14 @@ mod tests {
                 (1.0, "Error", "2026-07-01T10:05:00Z"),
             ],
         );
-        let r = aggregate(&[s], None, 10);
+        let r = aggregate(&[s], Span::default(), 10);
         assert_eq!(r.recent[0].status, Status::Error);
     }
 
     #[test]
     fn since_filter_excludes_old_sessions() {
         let cutoff = parse_ts("2026-07-02T00:00:00Z").unwrap();
-        let r = aggregate(&fixtures(), Some(cutoff), 10);
+        let r = aggregate(&fixtures(), Span::since(cutoff), 10);
         // Only s2 and s3 are on/after the cutoff.
         assert_eq!(r.summary.sessions, 2);
     }
@@ -496,7 +519,7 @@ mod tests {
             ],
         );
         let cutoff = parse_ts("2026-07-02T00:00:00Z").unwrap();
-        let r = aggregate(&[spanning], Some(cutoff), 10);
+        let r = aggregate(&[spanning], Span::since(cutoff), 10);
 
         // Only the in-window turn counts, everywhere.
         assert_eq!(r.summary.turns, 1);
@@ -528,7 +551,7 @@ mod tests {
             &[(5.0, "UserTurnEnd", "2026-07-01T09:00:00Z")],
         );
         let cutoff = parse_ts("2026-07-02T00:00:00Z").unwrap();
-        let r = aggregate(&[old], Some(cutoff), 10);
+        let r = aggregate(&[old], Span::since(cutoff), 10);
         assert_eq!(r.summary.sessions, 0);
         assert_eq!(r.by_day.len(), 0);
     }
@@ -565,7 +588,7 @@ mod tests {
                 &[(1.0, "UserTurnEnd", "2026-07-01T10:00:00Z")],
             ),
         ];
-        let r = aggregate(&sessions, None, 10);
+        let r = aggregate(&sessions, Span::default(), 10);
         let labels: Vec<&str> = r.by_model.iter().map(|g| g.label.as_str()).collect();
         assert_eq!(labels, ["alpha", "mid", "zeta"]);
     }
@@ -600,22 +623,45 @@ mod tests {
     fn v3_recent_shows_the_project() {
         let mut s = make_session("a", "m", "/x/y/z", &[(1.0, "", "2026-07-01T10:00:00Z")]);
         s.source = Source::V3;
-        assert_eq!(aggregate(&[s], None, 10).recent[0].title, "y/z");
+        assert_eq!(
+            aggregate(&[s], Span::default(), 10).recent[0].project,
+            "y/z"
+        );
+    }
+
+    #[test]
+    fn equal_times_go_by_id_in_v3() {
+        let at = [(1.0, "", "2026-07-01T10:00:00Z")];
+        let ids = |source| {
+            let sessions = ["b", "a"].map(|id| {
+                let mut s = make_session(id, "m", "/p", &at);
+                s.source = source;
+                s
+            });
+            let rows = aggregate(&sessions, Span::default(), 10).recent;
+            rows.into_iter().map(|r| r.id).collect::<String>()
+        };
+        assert_eq!(
+            (ids(Source::V3), ids(Source::V2)),
+            ("ab".into(), "ba".into())
+        );
     }
 
     #[test]
     fn background_credits_follow_the_window_without_a_turn() {
         let mut s = make_session("a", "m", "/p", &[(1.0, "", "2026-07-01T10:00:00Z")]);
+        s.source = Source::V3;
         s.background = ["2026-07-01T10:00:00Z", "2026-07-03T10:00:00Z"]
             .map(|at| Charge {
                 at: parse_ts(at).unwrap(),
                 credits: 0.5,
             })
             .to_vec();
-        let all = aggregate(std::slice::from_ref(&s), None, 10).summary;
-        assert_eq!((all.credits, all.background_credits), (1.0, 1.0));
-        let late = aggregate(&[s], parse_ts("2026-07-02T00:00:00Z"), 10).summary;
-        assert_eq!((late.sessions, late.background_credits), (0, 0.5));
+        let all = aggregate(std::slice::from_ref(&s), Span::default(), 10).summary;
+        assert_eq!((all.credits, all.background_credits), (1.0, Some(1.0)));
+        let cutoff = parse_ts("2026-07-02T00:00:00Z").unwrap();
+        let late = aggregate(&[s], Span::since(cutoff), 10).summary;
+        assert_eq!((late.sessions, late.background_credits), (0, Some(0.5)));
     }
 
     #[test]
@@ -627,8 +673,65 @@ mod tests {
                 s
             })
             .to_vec();
-        assert_eq!(aggregate(&sessions, None, 10).summary.duration_secs, 1.3);
+        assert_eq!(
+            aggregate(&sessions, Span::default(), 10)
+                .summary
+                .duration_secs,
+            1.3
+        );
         sessions.reverse();
-        assert_eq!(aggregate(&sessions, None, 10).summary.duration_secs, 1.3);
+        assert_eq!(
+            aggregate(&sessions, Span::default(), 10)
+                .summary
+                .duration_secs,
+            1.3
+        );
+    }
+
+    #[test]
+    fn span_can_end_before_the_newest_turn() {
+        let span = Span {
+            since: parse_ts("2026-07-01T00:00:00Z"),
+            until: parse_ts("2026-07-02T10:00:00Z"),
+        };
+        let r = aggregate(&fixtures(), span, 10);
+        assert_eq!((r.summary.sessions, r.recent[0].id.as_str()), (1, "s1"));
+    }
+
+    #[test]
+    fn undated_turns_count_only_without_a_start() {
+        let turns = vec![NormalizedTurn::new(2.0, Status::Ok, None)];
+        let s = [NormalizedSession::new("a", Source::V2, turns)];
+        let until = Span {
+            since: None,
+            until: parse_ts("2026-07-02T10:00:00Z"),
+        };
+        assert_eq!(aggregate(&s, until, 10).summary.turns, 1);
+        let since = Span::since(parse_ts("2020-01-01T00:00:00Z").unwrap());
+        assert_eq!(aggregate(&s, since, 10).summary.turns, 0);
+    }
+
+    #[test]
+    fn unrecorded_counts_are_unknown() {
+        let mut sessions = fixtures();
+        sessions[0].turns[0].requests = Some(2);
+        let s = aggregate(&sessions, Span::default(), 10).summary;
+        assert_eq!((s.requests, s.tool_failures), (Some(2), None));
+        assert_eq!(s.background_credits, None);
+    }
+
+    #[test]
+    fn biggest_and_agents_rank_by_credits() {
+        let mut sessions = fixtures();
+        sessions[0].agent = Some("vibe".into());
+        let r = aggregate(&sessions, Span::default(), 10);
+        let ids: Vec<_> = r.biggest.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["s2", "s1", "s3"]);
+        let agents: Vec<_> = r.by_agent.iter().map(|g| g.label.as_str()).collect();
+        assert_eq!(agents, ["(unknown)", "vibe"]);
+        assert_eq!(
+            (r.biggest[0].cancelled_turns, r.biggest[2].error_turns),
+            (1, 1)
+        );
     }
 }

@@ -3,84 +3,42 @@
 //! Layout: `<sessions>/<workspace hash>/sess_<uuid>/{session.json,messages.jsonl}`.
 //! Symlinks are never followed: one could count a session twice, or loop.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 
+use crate::loader::{list, LoadStats, Loaded};
 use crate::model_v3::{parse_header, parse_trace};
 use crate::normalized::{NormalizedSession, Source};
 
 /// A real `session.json` is a few KB.
 const MAX_HEADER_BYTES: u64 = 1 << 20;
 
-/// What a load found.
-#[derive(Debug, Default)]
-pub struct Loaded {
-    /// Sessions that have a trace, ordered by id.
-    pub sessions: Vec<NormalizedSession>,
-    pub stats: LoadStats,
-}
-
-/// Where the sessions came from, and what was left out.
-#[derive(Debug, Default)]
-pub struct LoadStats {
-    /// Every `schemaVersion` seen.
-    pub schema_versions: BTreeSet<String>,
-    /// Session folders with no `messages.jsonl`: Kiro makes one for each unused
-    /// "New Session".
-    pub empty_sessions: u64,
-    /// Sessions, or whole workspace folders, that could not be read. Symlinks
-    /// count here.
-    pub skipped_sessions: u64,
-    /// Trace lines that were not valid events, in sessions that did load.
-    pub bad_lines: u64,
-}
-
-/// The sessions folder under `KIRO_DIR`, else `KIRO_HOME`, else `~/.kiro`. An
-/// empty variable counts as unset.
-pub fn sessions_dir() -> Result<PathBuf> {
-    let root = ["KIRO_DIR", "KIRO_HOME"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .find(|v| !v.is_empty());
-    let root = match root {
-        Some(root) => PathBuf::from(root),
-        None => dirs::home_dir()
-            .context("could not determine home directory")?
-            .join(".kiro"),
-    };
-    Ok(root.join("sessions"))
-}
-
-/// Load every session under `dir`. A missing `dir` holds no sessions.
-pub fn load_sessions(dir: &Path) -> Result<Loaded> {
+/// Load every session under `dir`. A missing `dir` holds no sessions. Titles come
+/// from the user's first prompt, so they stay out unless `titles` is set.
+pub fn load_sessions(dir: &Path, titles: bool) -> Result<Loaded> {
     let mut out = Loaded::default();
     if !dir.exists() {
         return Ok(out);
     }
-    let buckets = fs::read_dir(dir)
-        .with_context(|| format!("failed to read sessions directory: {}", dir.display()))?;
     // `cli` is the v2 store.
-    for bucket in folders(buckets, |name| name != "cli", &mut out.stats) {
+    for bucket in folders(list(dir)?, |name| name != "cli", &mut out.stats) {
         let Ok(entries) = fs::read_dir(&bucket) else {
             out.stats.skipped_sessions += 1;
             continue;
         };
         for folder in folders(entries, |name| name.starts_with("sess_"), &mut out.stats) {
-            if load_session(&folder, &mut out).is_err() {
+            if load_session(&folder, titles, &mut out).is_err() {
                 out.stats.skipped_sessions += 1;
             }
         }
     }
-    // Folders come in any order. A fixed one keeps sums and ties the same.
-    out.sessions.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(out)
 }
 
-/// The real folders in `entries` with a name that `wanted` accepts. A symlink
+/// The real folders in `entries` with a name that `wanted` accepts, in order. A symlink
 /// or an unreadable entry with such a name counts as skipped.
 fn folders(
     entries: fs::ReadDir,
@@ -103,11 +61,13 @@ fn folders(
             _ => stats.skipped_sessions += 1,
         }
     }
+    // Folders come in any order. A fixed one keeps the last bit of sums the same.
+    found.sort();
     found
 }
 
 /// Load one session folder into `out`. An error means "skip this session".
-fn load_session(folder: &Path, out: &mut Loaded) -> Result<()> {
+fn load_session(folder: &Path, titles: bool, out: &mut Loaded) -> Result<()> {
     let trace_path = folder.join("messages.jsonl");
     match fs::symlink_metadata(&trace_path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -135,7 +95,7 @@ fn load_session(folder: &Path, out: &mut Loaded) -> Result<()> {
         id: header.id,
         source: Source::V3,
         cwd: header.project_path,
-        title: None,
+        title: header.title.filter(|_| titles),
         model_id: header.model,
         agent: header.agent,
         effort: header.effort,
@@ -185,7 +145,7 @@ mod tests {
 
         /// (loaded, empty, skipped)
         fn counts(&self) -> (usize, u64, u64) {
-            let l = load_sessions(&self.0).unwrap();
+            let l = load_sessions(&self.0, false).unwrap();
             (
                 l.sessions.len(),
                 l.stats.empty_sessions,
@@ -215,7 +175,7 @@ mod tests {
             store.session("0123456789abcdef", &id, &json, trace.as_deref());
         }
         assert_eq!(store.counts(), (2, 1, 0));
-        let loaded = load_sessions(&store.0).unwrap();
+        let loaded = load_sessions(&store.0, false).unwrap();
         assert_eq!(loaded.stats.bad_lines, 0);
         assert!(loaded.stats.schema_versions.iter().eq(["1.0.0"]));
         for s in &loaded.sessions {
@@ -227,7 +187,7 @@ mod tests {
     #[test]
     fn missing_folder_is_empty() {
         let store = Store::new("missing");
-        let loaded = load_sessions(&store.0.join("nope")).unwrap();
+        let loaded = load_sessions(&store.0.join("nope"), false).unwrap();
         assert!(loaded.sessions.is_empty());
     }
 
@@ -249,18 +209,33 @@ mod tests {
         store.session("c", ID, &header("sess_other"), Some(""));
         store.session("d", ID, &header(ID), Some("not json\n"));
         assert_eq!(store.counts(), (1, 0, 3));
-        assert_eq!(load_sessions(&store.0).unwrap().stats.bad_lines, 1);
+        assert_eq!(load_sessions(&store.0, false).unwrap().stats.bad_lines, 1);
     }
 
     #[test]
-    fn sessions_are_ordered_by_id() {
+    fn sessions_come_in_folder_order() {
         let store = Store::new("order");
-        for (bucket, id) in [("a", "sess_3"), ("b", "sess_1"), ("c", "sess_2")] {
+        for (bucket, id) in [("b", "sess_1"), ("a", "sess_3"), ("a", "sess_2")] {
             store.session(bucket, id, &header(id), Some(""));
         }
-        let loaded = load_sessions(&store.0).unwrap();
+        let loaded = load_sessions(&store.0, false).unwrap();
         let ids: Vec<_> = loaded.sessions.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["sess_1", "sess_2", "sess_3"]);
+        assert_eq!(ids, ["sess_2", "sess_3", "sess_1"]);
+    }
+
+    #[test]
+    fn titles_load_only_on_request() {
+        let store = Store::new("titles");
+        let json = format!(r#"{{"id":"{ID}","title":"private"}}"#);
+        store.session("a", ID, &json, Some(""));
+        let title = |titles| {
+            let loaded = load_sessions(&store.0, titles).unwrap();
+            loaded.sessions[0].title.clone()
+        };
+        assert_eq!(
+            (title(false), title(true).as_deref()),
+            (None, Some("private"))
+        );
     }
 
     #[cfg(unix)]

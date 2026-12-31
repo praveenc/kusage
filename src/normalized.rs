@@ -46,16 +46,6 @@ impl Status {
     pub fn worst(self, other: Status) -> Status {
         self.max(other)
     }
-
-    /// A compact glyph for the recent feed (✓ / … / ~ / ✗).
-    pub fn glyph(&self) -> char {
-        match self {
-            Status::Ok => '✓',
-            Status::Unfinished => '…',
-            Status::Cancelled => '~',
-            Status::Error => '✗',
-        }
-    }
 }
 
 /// One session, whichever store it came from.
@@ -74,6 +64,25 @@ pub struct NormalizedSession {
     /// Credits charged to the session but to no turn (growth of the v3
     /// `creditSplit.auxiliary`). Always empty for v2.
     pub background: Vec<Charge>,
+}
+
+impl NormalizedSession {
+    /// A session with only its turns.
+    pub fn new(id: &str, source: Source, turns: Vec<NormalizedTurn>) -> Self {
+        NormalizedSession {
+            id: id.to_string(),
+            source,
+            cwd: None,
+            title: None,
+            model_id: None,
+            agent: None,
+            effort: None,
+            created: None,
+            updated: None,
+            turns,
+            background: Vec::new(),
+        }
+    }
 }
 
 /// Credits charged at one moment, outside every turn.

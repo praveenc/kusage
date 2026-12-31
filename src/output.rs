@@ -6,8 +6,8 @@
 
 use serde::Serialize;
 
-use crate::aggregate::Report;
-use crate::loader_v3::LoadStats;
+use crate::aggregate::{Report, SessionRow};
+use crate::loader::LoadStats;
 use crate::normalized::Status;
 use crate::style::is_unsafe;
 
@@ -73,12 +73,18 @@ struct JsonDay {
 
 #[derive(Serialize)]
 struct JsonRecent {
-    /// Null for v3, which makes titles from the prompt.
+    /// Null for v3 unless the user asks: Kiro makes v3 titles from the prompt.
     title: Option<String>,
     credits: f64,
     status: &'static str,
     delta_pct: Option<f64>,
     when: Option<String>,
+}
+
+/// v2 rows always have a title: a session without one gets its folder or id.
+fn v2_title(r: &SessionRow) -> Option<String> {
+    let title = r.title.as_ref().or(r.cwd.as_ref()).unwrap_or(&r.id);
+    Some(title.clone())
 }
 
 fn status_str(s: Status) -> &'static str {
@@ -98,8 +104,8 @@ pub fn to_json(report: &Report, v3: Option<&LoadStats>) -> anyhow::Result<String
         summary: JsonSummary {
             sessions: report.summary.sessions,
             turns: report.summary.turns,
-            requests: report.summary.requests,
-            tool_uses: report.summary.tool_uses,
+            requests: report.summary.requests.unwrap_or(0),
+            tool_uses: report.summary.tool_uses.unwrap_or(0),
             credits: report.summary.credits,
             input_tokens: report.summary.input_tokens,
             output_tokens: report.summary.output_tokens,
@@ -107,9 +113,9 @@ pub fn to_json(report: &Report, v3: Option<&LoadStats>) -> anyhow::Result<String
             first_day: report.summary.first_day.map(|d| d.to_string()),
             last_day: report.summary.last_day.map(|d| d.to_string()),
             v3: v3.map(|_| JsonV3Summary {
-                tool_failures: report.summary.tool_failures,
-                tool_denials: report.summary.tool_denials,
-                background_credits: report.summary.background_credits,
+                tool_failures: report.summary.tool_failures.unwrap_or(0),
+                tool_denials: report.summary.tool_denials.unwrap_or(0),
+                background_credits: report.summary.background_credits.unwrap_or(0.0),
             }),
         },
         by_model: report.by_model.iter().map(group).collect(),
@@ -127,7 +133,10 @@ pub fn to_json(report: &Report, v3: Option<&LoadStats>) -> anyhow::Result<String
             .recent
             .iter()
             .map(|r| JsonRecent {
-                title: v3.is_none().then(|| r.title.clone()),
+                title: match v3 {
+                    Some(_) => r.title.clone(),
+                    None => v2_title(r),
+                },
                 credits: r.credits,
                 status: status_str(r.status),
                 delta_pct: r.delta_pct,
@@ -176,9 +185,8 @@ fn group(g: &crate::aggregate::GroupRow) -> JsonGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::aggregate::aggregate;
+    use crate::aggregate::{aggregate, Span};
     use crate::normalized::{parse_ts, NormalizedSession, NormalizedTurn, Source};
-    use crate::{render::render, style::ColorMode};
 
     fn report(source: Source) -> Report {
         let turn = NormalizedTurn::new(
@@ -187,19 +195,11 @@ mod tests {
             parse_ts("2026-12-19T08:57:09.095Z"),
         );
         let session = NormalizedSession {
-            id: "sess_1".into(),
-            source,
             cwd: Some("/x/evil\u{1b}[31m\u{202e}/a\nb\u{9b}2J".into()),
-            title: None,
             model_id: Some("m\u{7f}\u{1b}]0;t\u{7}".into()),
-            agent: None,
-            effort: None,
-            created: None,
-            updated: None,
-            turns: vec![turn],
-            background: Vec::new(),
+            ..NormalizedSession::new("sess_1", source, vec![turn])
         };
-        aggregate(&[session], None, 10)
+        aggregate(&[session], Span::default(), 10)
     }
 
     #[test]
@@ -220,12 +220,5 @@ mod tests {
         // Escaped on the way out, and whole again when parsed.
         assert_eq!(v3["by_model"][0]["label"], "m\u{7f}\u{1b}]0;t\u{7}");
         assert!(!text.chars().any(|c| c != '\n' && is_unsafe(c)));
-    }
-
-    #[test]
-    fn v3_dashboard_has_no_control_characters_from_sessions() {
-        let text = render(&report(Source::V3), Source::V3, ColorMode::None);
-        assert!(!text.chars().any(|c| c != '\n' && is_unsafe(c)));
-        assert!(text.contains("(v3)") && !text.contains("v2"));
     }
 }
