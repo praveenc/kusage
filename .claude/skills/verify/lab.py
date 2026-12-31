@@ -3,7 +3,7 @@
 A store is a list of plain dicts, so the same usage can be written as v3 and as v2. Credits are
 multiples of 1/1024: their sums are exact in any order, so checks can use ==.
 """
-import datetime as dt, fcntl, json, multiprocessing, os, pathlib, pty, re, select, struct, subprocess, tempfile, termios, time, unicodedata
+import datetime as dt, fcntl, json, multiprocessing, os, pathlib, pty, re, struct, subprocess, tempfile, termios, time, unicodedata
 
 UTC = dt.timezone.utc
 SECRET = "CANARY-private-text"  # Message text, tool arguments and tool output. Must never come out.
@@ -183,23 +183,26 @@ def show(binary, root, *args, width=80, **env):
     """What kusage draws on a terminal of this width."""
     main, side = pty.openpty()
     fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 50, width, 0, 0))
+    # Pass the bytes on as they are. Otherwise the terminal turns "\n" into "\r\n", and macOS repeats the
+    # "\r" when its 1,024-byte buffer fills up between the two.
+    mode = termios.tcgetattr(side)
+    mode[1] &= ~termios.OPOST
+    termios.tcsetattr(side, termios.TCSANOW, mode)
     child = subprocess.Popen([binary, *args], stdout=side, stderr=subprocess.DEVNULL, env=clean_env(root, **env))
-    # `side` stays open until all is read: macOS drops unread output when the last program closes it.
-    out, deadline = b"", time.monotonic() + 20
-    while True:
-        done = child.poll() is not None  # Asked first, so that nothing written before the exit is missed.
-        if select.select([main], [], [], 0 if done else 0.01)[0]:
-            out += os.read(main, 65536)
-        elif done:
-            break
-        elif time.monotonic() > deadline:
-            child.kill()
-            break
-    os.close(main)
     os.close(side)
+    out = b""
+    while True:
+        try:
+            chunk = os.read(main, 65536)
+        except OSError:  # Linux reports the closed terminal as an error.
+            break
+        if not chunk:
+            break
+        out += chunk
+    os.close(main)
     code = child.wait(timeout=20)
     assert code == 0, f"{args} exits {code} on a terminal"
-    return out.decode().replace("\r\n", "\n")
+    return out.decode()
 
 
 def bare(text):
