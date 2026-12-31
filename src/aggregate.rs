@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use time::{Date, OffsetDateTime};
+use time::{Date, OffsetDateTime, UtcOffset};
 
 use crate::normalized::{NormalizedSession, NormalizedTurn, Source, Status};
 
@@ -244,8 +244,8 @@ pub fn aggregate(sessions: &[NormalizedSession], span: Span, top_n: usize) -> Re
             summary.duration_secs += turn.duration_secs.unwrap_or(0.0);
             duration_ms = duration_ms.saturating_add(turn.duration_ms.unwrap_or(0));
 
-            // Bucket credits by the day the turn ended, and track the date range.
-            if let Some(day) = turn.end.map(|t| t.date()) {
+            // Bucket credits by the UTC day the turn ended, and track the date range.
+            if let Some(day) = turn.end.map(|t| t.to_offset(UtcOffset::UTC).date()) {
                 by_day.entry(day).or_default().credits += turn.credits;
                 days_seen.insert(day);
                 summary.first_day = Some(summary.first_day.map_or(day, |d| d.min(day)));
@@ -466,6 +466,23 @@ mod tests {
         // 2026-07-02 (newest) has 3.0 + 1.0 = 4.0 credits.
         assert_eq!(r.by_day[0].date.to_string(), "2026-07-02");
         assert!((r.by_day[0].credits - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn days_are_utc_in_any_time_zone() {
+        // 2026-07-01 23:30 and 2026-07-03 01:00 in UTC.
+        let turns = [
+            (1.0, "UserTurnEnd", "2026-07-02T08:30:00+09:00"),
+            (2.0, "UserTurnEnd", "2026-07-02T20:00:00-05:00"),
+        ];
+        let r = aggregate(
+            &[make_session("s", "m", "/a/b", &turns)],
+            Span::default(),
+            10,
+        );
+        let days: Vec<_> = r.by_day.iter().map(|d| d.date.to_string()).collect();
+        assert_eq!(days, ["2026-07-03", "2026-07-01"]);
+        assert_eq!(r.summary.first_day, Some(r.by_day[1].date));
     }
 
     #[test]
