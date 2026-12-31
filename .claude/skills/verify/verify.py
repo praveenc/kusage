@@ -36,7 +36,8 @@ def run(steps):
                 print(f"SKIP  {name}: {lines[-1]}", flush=True)
             else:
                 failed.append(name)
-                print("\n".join([f"FAIL  {name}", *lines[-40:]]), flush=True)
+                shown = lines if len(lines) <= 60 else [*lines[:30], "...", *lines[-30:]]
+                print("\n".join([f"FAIL  {name}", *shown]), flush=True)
 
 
 def main():

@@ -82,7 +82,12 @@ def check_screen(text, store, first, last, full, v3, who):
             assert f"\x1b[{note[1]}m{note[0]}\x1b[0m" in text, f"{who}: {note} has another color"
     drawn = chart(store, first, last, TODAY)
     if drawn:
-        assert "\n".join(drawn) + "\n" in plain, f"{who} chart is not\n" + "\n".join(drawn) + f"\nin\n{plain}"
+        lines = plain.splitlines()
+        top = next((i for i, l in enumerate(lines) if l.startswith("Credits per ")), len(lines))
+        got = lines[top:top + len(drawn)]
+        # ascii() shows what looks the same but isn't.
+        wrong = next(((ascii(g), ascii(w)) for g, w in zip(got + [None] * len(drawn), drawn) if g != w), None)
+        assert not wrong, f"{who} chart line: {wrong[0]}, expected {wrong[1]}"
     for title, key in (("By project", "path"), ("By agent", "agent"), ("By model", "model")):
         want = table(u.groups(key), u.credits, 3 if full else 5, 0 if full else 5)
         got = read_table(plain, title)
