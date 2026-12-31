@@ -1,6 +1,6 @@
 [package]
 name = "kusage"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Shows what your Kiro CLI sessions cost in credits, and on what. Local and read-only."
@@ -9,6 +9,7 @@ repository = "https://github.com/praveenc/kusage"
 readme = "README.md"
 keywords = ["kiro", "usage", "cli", "dashboard", "credits"]
 categories = ["command-line-utilities"]
+include = ["/src", "/tests", "/README.md", "/LICENSE"]
 
 [[bin]]
 name = "kusage"
